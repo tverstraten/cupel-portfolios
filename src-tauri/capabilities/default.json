@@ -13,7 +13,7 @@
       "identifier": "http:default",
       "allow": [
         {
-          "url": "http://127.0.0.1:8814/api/v1/*"
+          "url": "https://www.cupelratings.com/api/v1/*"
         }
       ]
     },
@@ -21,7 +21,7 @@
       "identifier": "opener:allow-open-url",
       "allow": [
         {
-          "url": "http://localhost:8814/app/signin?login=*"
+          "url": "https://www.cupelratings.com/app/signin?login=*"
         }
       ]
     }

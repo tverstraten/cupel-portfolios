@@ -9,8 +9,9 @@ import { test } from "node:test";
 import { PATHS } from "../src/lib/api.js";
 import { APP, ROOT } from "./helpers.mjs";
 
-const API = "http://127.0.0.1:8814";             // src/lib/flags.js's default: the site on this machine, until it is hosted
-const SITE = "http://localhost:8814";           // and that site as a browser reaches it, where a person signs in
+const API = "https://www.cupelratings.com";       // src/lib/flags.js's default: cupel's hosted site
+const SITE = "https://www.cupelratings.com";      // and that site as a browser reaches it, where a person signs in
+const DONATION = "https://donate.stripe.com";      // src/lib/flags.js DONATION_URL: a link on the Account screen, not a request
 const conf = JSON.parse(fs.readFileSync(path.join(APP, "src-tauri", "tauri.conf.json"), "utf8"));
 const cap = JSON.parse(fs.readFileSync(path.join(APP, "src-tauri", "capabilities", "default.json"), "utf8"));
 
@@ -74,7 +75,7 @@ test("the API paths are the sign-in and the release, and nothing of the user's i
 test("a release build holds every file of code itself, and neither the optimizer nor the referral", () => {
   const off = build("dist-policy-off");
   const urls = [...new Set([...off.matchAll(/https?:\/\/[A-Za-z0-9.-]+(?::\d+)?/g)].map((m) => m[0]))].sort();
-  const known = [API, SITE, "http://www.w3.org", "https://react.dev", "http://ipc.localhost", "https://tauri.app", "http://tauri.localhost", "https://tauri.localhost"];
+  const known = [API, SITE, DONATION, "http://www.w3.org", "https://react.dev", "http://ipc.localhost", "https://tauri.app", "http://tauri.localhost", "https://tauri.localhost"];
   assert.deepEqual(urls.filter((u) => !known.includes(u)), [], "an address in the built files that is not the API's");
   const html = fs.readFileSync(path.join(APP, "dist-policy-off", "index.html"), "utf8");
   assert.ok(![...html.matchAll(/(?:src|href)="([^"]+)"/g)].some((m) => /^(https?:)?\/\//.test(m[1])), "index.html loads something from another site");

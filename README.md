@@ -95,7 +95,7 @@ Two ways to get one:
 
 ### 1. Sign in with a cupel account
 
-[Cupel](https://cupelratings.com) is the companion service that produces the strategy data. A cupel account is what gives you API access to that data. Sign in inside the app: your browser opens [cupelratings.com/app/signin](https://cupelratings.com/app/signin), you approve the app there, and the app can then retrieve the current release from the API. It checks for newer data each time it starts. No account credentials are typed into the app; nothing about your money reaches cupel.
+[Cupel](https://www.cupelratings.com) is the companion service that produces the strategy data. A cupel account is what gives you API access to that data. Sign in inside the app: your browser opens [www.cupelratings.com/app/signin](https://www.cupelratings.com/app/signin), you approve the app there, and the app can then retrieve the current release from the API. It checks for newer data each time it starts. No account credentials are typed into the app; nothing about your money reaches cupel.
 
 ### 2. Open a local data folder
 
@@ -316,6 +316,9 @@ node --test tests/flatfile.test.mjs
 
 # End-to-end in headless Edge (builds app, spins up fake API, runs all screens)
 npm run test:e2e
+
+# Smoke test against the real cupel (network; starts one unapproved sign-in that expires)
+npm run test:smoke
 ```
 
 The E2E suite covers: sign-in, data fetch, portfolio entry, results, optimizer (flag-gated build), persistence across restarts, damaged-release recovery, and opening a local data folder without signing in.
@@ -360,10 +363,10 @@ The two addresses the app encodes at build time (`src/lib/flags.js`):
 
 | Variable | Default | Meaning |
 |----------|---------|---------|
-| `VITE_CUPEL_API` | `https://cupelratings.com` | API base URL |
-| `VITE_CUPEL_SITE` | `https://cupelratings.com` | Site address the sign-in page is on |
+| `VITE_CUPEL_API` | `https://www.cupelratings.com` | API base URL |
+| `VITE_CUPEL_SITE` | `https://www.cupelratings.com` | Site address the sign-in page is on |
 
-Production builds use the defaults above. To build against a local instance, override them:
+Production builds use the defaults above. Use the `www` host: the bare domain redirects to it, and the app accepts a sign-in link only on the exact `VITE_CUPEL_SITE` origin. To build against a local instance, override them, and also point the `http:default` and `opener:allow-open-url` URLs in `src-tauri/capabilities/default.json` and `connect-src` in `src-tauri/tauri.conf.json` at the same addresses (the release permits only the production host):
 
 ```sh
 VITE_CUPEL_API=http://127.0.0.1:8814 VITE_CUPEL_SITE=http://localhost:8814 npm run build:exe
@@ -387,7 +390,7 @@ The API routes the app calls are documented in [`openapi.yaml`](openapi.yaml). T
 
 Cupel is a small independent service. The financial data it runs on is expensive. If you use the free side and find it useful, pitching in helps cover the costs:
 
-**[Support the data on Polar ↗](https://buy.polar.sh/polar_cl_vtDg4g47RyXlwNtmpG1UxZF3uKxnk7iGvoR87336iKx)**
+**[Support the data on Stripe ↗](https://donate.stripe.com/8x2cMYdp69LX8cr5Zh2Nq00)**
 
 ---
 

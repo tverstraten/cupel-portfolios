@@ -8,18 +8,19 @@ export const OPTIMIZER = import.meta.env.VITE_CUPEL_OPTIMIZER === "on";
 export const REFERRAL = import.meta.env.VITE_CUPEL_REFERRAL === "on";
 
 // cupel's API: the only place the app ever asks anything of (src/lib/api.js). Fixed when the app is built.
-// Production is https://cupelratings.com; override with VITE_CUPEL_API to build against a local instance.
-export const API = import.meta.env.VITE_CUPEL_API || "https://cupelratings.com";
+// Production is https://www.cupelratings.com (the bare domain redirects there); override with VITE_CUPEL_API to build against a local instance.
+export const API = import.meta.env.VITE_CUPEL_API || "https://www.cupelratings.com";
 
 // cupel's site as a person's browser reaches it: where the sign-in page is, and where Google signs them in (a
 // browser's session is the host's, so this is the address the site itself gives its links). The app opens the
 // sign-in page there and nowhere else (src/lib/api.js; the program's permissions).
-export const SITE = import.meta.env.VITE_CUPEL_SITE || "https://cupelratings.com";
+export const SITE = import.meta.env.VITE_CUPEL_SITE || "https://www.cupelratings.com";
 
 // Whether the sign-in page is opened in the person's browser by the app itself (src/lib/browser.js). On in every
 // build but the test variant of the program, whose tests must not open a browser on the machine they run on: there
 // the link is shown and the test opens nothing.
 export const BROWSER = import.meta.env.VITE_CUPEL_BROWSER !== "off";
 
-// Polar donation link — shown on the Account screen. Not a build-time override: it is a fixed product URL.
-export const DONATION_URL = "https://buy.polar.sh/polar_cl_vtDg4g47RyXlwNtmpG1UxZF3uKxnk7iGvoR87336iKx";
+// cupel's Stripe donation Payment Link (cupel moved billing from Polar to Stripe, 2026-11-29) — shown on the Account
+// screen. Not a build-time override: it is a fixed product URL.
+export const DONATION_URL = "https://donate.stripe.com/8x2cMYdp69LX8cr5Zh2Nq00";

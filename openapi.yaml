@@ -14,8 +14,8 @@ servers:
   - url: "{base}/api/v1"
     variables:
       base:
-        default: https://cupelratings.com
-        description: The API origin (VITE_CUPEL_API when built; production is https://cupelratings.com)
+        default: https://www.cupelratings.com
+        description: The API origin (VITE_CUPEL_API when built; production is https://www.cupelratings.com)
 
 paths:
   /app/login:
