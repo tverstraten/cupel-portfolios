@@ -272,7 +272,10 @@ class Spec:
     secondary. Per run: `lo` / `hi`, its least and most weight (summed over its
     pools; lo is a hard floor, for a strategy the book must hold). Per tier:
     `share`, (least, most) of what the book holds. `clusters`, groups of runs that
-    move together, each held at most `cluster_max` of the book. `margin`, the most
+    move together, each held at most `cluster_max` of the book. `strategies`, the runs of
+    each strategy (both currencies), each held at most `strategy_max` of the book in all its
+    accounts together. `risk_groups`, groups of runs, each at most `risk_max` of the book's
+    risk (its part of the variance `run_cov` gives the mix). `margin`, the most
     the margin pool may borrow, as a share of the capital; `max_dd`, the cagr_dd
     builder's drawdown ceiling.
     """
@@ -283,6 +286,8 @@ class Spec:
         self.lo, self.hi = np.zeros(n_runs), np.full(n_runs, np.inf)
         self.share = {}          # tier -> (least, most)
         self.clusters, self.cluster_max = [], None
+        self.strategies, self.strategy_max = [], None
+        self.risk_groups, self.risk_max, self.run_cov = [], None, None
         # runs whose most weight is a constraint over their columns; the rest have it only per
         # column, and join this set when a fit breaks it (a few hundred rows slow SLSQP badly)
         self.hi_rows = set()
@@ -302,6 +307,16 @@ class Spec:
         s.__dict__.update(self.__dict__)
         s.run, s.tier = self.run[keep], self.tier[keep]
         return s
+
+
+def risk_shares(w, G, C):
+    """(each group's share of the mix's risk, the gradient of each: groups x columns). `w` the weights, `G` groups x
+    columns (1 where the column is in the group), `C` the covariance of the columns' daily returns. A group's share is
+    its part of the variance, w_g' C w / w' C w: the parts of groups that cover every column once sum to 1."""
+    Cw = C @ w
+    V = max(float(w @ Cw), 1e-18)
+    part = (G * w) @ Cw / V
+    return part, (G * Cw + (G * w) @ C) / V - 2 * np.outer(part, Cw) / V
 
 
 def optimize(s, units, days, pools, starts, spec, label="", say=print):
@@ -413,6 +428,19 @@ def optimize(s, units, days, pools, starts, spec, label="", say=print):
         G = np.array(groups)
         cons.append({"type": "ineq", "fun": lambda w, G=G: spec.cluster_max * w.sum() - G @ w,
                      "jac": lambda w, G=G: spec.cluster_max * np.ones((len(G), n)) - G})
+    # a strategy, its accounts and currencies together: at most strategy_max of what the book holds
+    if spec.strategy_max is not None:
+        S = np.array([np.isin(spec.run, g).astype(float) for g in spec.strategies])
+        S = S[S.sum(axis=1) > 0]
+        cons.append({"type": "ineq", "fun": lambda w, S=S: spec.strategy_max * w.sum() - S @ w,
+                     "jac": lambda w, S=S: spec.strategy_max * np.ones((len(S), n)) - S})
+    # a group's share of the book's risk: at most risk_max
+    if spec.risk_max is not None:
+        R = np.array([np.isin(spec.run, g).astype(float) for g in spec.risk_groups])
+        R = np.unique(R[R.sum(axis=1) > 0], axis=0)
+        C = spec.run_cov[np.ix_(spec.run, spec.run)]
+        cons.append({"type": "ineq", "fun": lambda w, R=R, C=C: spec.risk_max - risk_shares(w, R, C)[0],
+                     "jac": lambda w, R=R, C=C: -risk_shares(w, R, C)[1]})
     if spec.builder == "cagr_dd":
         cons.append({"type": "ineq", "fun": lambda w: spec.max_dd - ev(w)[2], "jac": lambda w: -ev(w)[3]})
     bounds = [tuple(b) for b in bounds]
