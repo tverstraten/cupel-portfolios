@@ -487,6 +487,76 @@ def optimize(s, units, days, pools, starts, spec, label="", say=print):
     return best_any[0], False
 
 
+def optimize_parts(s, units, days, pools, spec, reference, n_starts, rng):
+    """The largest withdrawal at s.mc_ruin risk of ruin when the strategies are held in equal parts: in each pool
+    the columns that are not a reference's share its strategies' money equally, and the fit chooses only how much of
+    the pool goes to them and to each reference held there (`reference`: per column, whether it is a reference's).
+    A handful of numbers, not one a column.
+
+    Every pool holds exactly its base (nothing is borrowed); spec.strategy_max and spec.risk_max bind as in
+    optimize, on a reference as on any strategy, and so does the buying power of a pool that may borrow (a run that
+    levers itself uses it). Starts: the pool's parts equal, then n_starts - 1 random mixes from `rng`. Returns
+    (w over the columns, feasible, how many numbers were fitted, the withdrawal, the limits no start met).
+    """
+    reference = np.asarray(reference, bool)
+    col_run = np.asarray(spec.run)
+    parts = []
+    for j in sorted(set(pools.tolist())):
+        for i in sorted(set(col_run[reference & (pools == j)].tolist())):
+            parts.append(((col_run == i) & (pools == j)).astype(float))
+        m = ~reference & (pools == j)
+        if m.any():
+            parts.append(m / m.sum())
+    M = np.array(parts).T                                  # columns x numbers fitted
+    ppool = np.array([pools[np.flatnonzero(M[:, k] > 0)[0]] for k in range(M.shape[1])])
+    book = Rebalanced(s, units, days, pools, spec.mfac_for(days))
+    paths = Paths(s, len(month_ends(days)) - 1)
+    share = {j: s.pool_share[s.pool_keys[j]] for j in sorted(set(pools.tolist()))}
+    cons, checks = [], []
+    for j, sh in share.items():
+        m = (ppool == j).astype(float)
+        cons.append({"type": "eq", "fun": lambda z, m=m, sh=sh: m @ z - sh, "jac": lambda z, m=m: m})
+    if spec.strategy_max is not None and spec.strategies:
+        S = np.array([np.isin(col_run, g).astype(float) for g in spec.strategies])
+        f_s = lambda z: spec.strategy_max * (M @ z).sum() - S @ (M @ z)
+        cons.append({"type": "ineq", "fun": f_s,
+                     "jac": lambda z: (spec.strategy_max * np.ones((len(S), M.shape[0])) - S) @ M})
+        checks.append(("max_per_strategy", f_s))
+    if spec.risk_max is not None and spec.risk_groups:
+        R = np.unique(np.array([np.isin(col_run, g).astype(float) for g in spec.risk_groups]), axis=0)
+        C = spec.run_cov[np.ix_(col_run, col_run)]
+        f_r = lambda z: spec.risk_max - risk_shares(M @ z, R, C)[0]
+        cons.append({"type": "ineq", "fun": f_r, "jac": lambda z: -risk_shares(M @ z, R, C)[1] @ M})
+        checks.append(("max_risk_share", f_r))
+    if any(s.pool_keys[j][1] for j in share):
+        f_m = lambda z: book.margin_room(M @ np.clip(z, 0, None))[0]
+        cons.append({"type": "ineq", "fun": f_m, "jac": lambda z: book.margin_room(M @ np.clip(z, 0, None))[1] @ M})
+        checks.append(("the margin account's buying power", f_m))
+
+    def f(z):
+        v, g, _ = book.withdrawal(M @ np.clip(z, 0, None), paths)
+        return v, M.T @ g
+    best = None
+    for k in range(max(1, n_starts)):
+        z0 = np.zeros(M.shape[1])
+        for j, sh in share.items():
+            m = ppool == j
+            z0[m] = sh * (np.ones(m.sum()) / m.sum() if k == 0 else rng.dirichlet(np.ones(m.sum())))
+        res = minimize(lambda z: f(z)[0], z0, jac=lambda z: f(z)[1], method="SLSQP", bounds=[(0, None)] * len(z0),
+                       constraints=cons, options={"maxiter": 200, "ftol": 1e-10})
+        z = np.clip(res.x, 0, None)
+        for j, sh in share.items():          # each pool holds exactly its base
+            m = ppool == j
+            if z[m].sum() > 0:
+                z[m] *= sh / z[m].sum()
+        broken = [name for name, fn in checks if np.min(fn(z)) < -1e-6]
+        v = book.withdrawal(M @ z, paths)[2]
+        if best is None or (not broken, v) > (not best[0], best[1]):
+            best = (broken, v, z)
+    broken, v, z = best
+    return M @ z, not broken, M.shape[1], v, broken
+
+
 def equal_weights(s, pools):
     """Each pool's base spread equally over its columns (no margin)."""
     return np.array([s.pool_share[s.pool_keys[j]] / (pools == j).sum() for j in pools])
