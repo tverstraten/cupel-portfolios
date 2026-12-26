@@ -96,6 +96,11 @@ class Rebalanced:
     sum(w * growth) / B - (E / B - 1) * (1 + r * years since that close) within
     a period, r being the rate of the pool's currency for the day's month, and
     by the product of its period-end growths across periods.
+
+    A column whose units are NaN on the first days is a run that could not be traded yet (its tradable-from date
+    is the first day it has a value). It is held from the first period whose base day it has a value on; until
+    then its pool holds, with the same exposure, only the columns that can be held, in the proportions of their
+    weights (`avail`: columns x periods). A pool none of whose weighted columns can be held yet stays flat.
     """
 
     def __init__(self, s, units, days, pools, mfac=None):
@@ -110,6 +115,20 @@ class Rebalanced:
         base = np.zeros(len(days), int)
         for k, st in enumerate(starts):
             base[st:self.ends[k] + 1] = 0 if k == 0 else st - 1
+        self.avail = None
+        if np.isnan(units).any():
+            ok = ~np.isnan(units)
+            first_i = np.where(ok.any(1), ok.argmax(1), len(days))
+            filled = units.copy()
+            for i, f in enumerate(first_i):
+                filled[i, :f] = units[i, f] if f < len(days) else 1.0
+                if f < len(days) and np.isnan(filled[i]).any():
+                    raise CoreError("a column has a gap after its first value")
+            units = filled
+            base_of = np.array([0 if k == 0 else st - 1 for k, st in enumerate(starts)])
+            avail = first_i[:, None] <= base_of[None, :]
+            if not avail.all():
+                self.avail = avail
         self.growth = units / units[:, base]           # runs x days
         tau = (days - days[base]).astype("timedelta64[D]").astype(float) / 365.25
         months = days.astype("datetime64[M]").astype("datetime64[D]")
@@ -128,17 +147,36 @@ class Rebalanced:
     def curve(self, w):
         return self._parts(w)[0]
 
+    def _held(self, j, m, ws, growth):
+        """(what the pool's columns are worth per day at weights `ws`, by `growth`; its gradient: columns x days),
+        the weights of the columns that cannot be held yet moved to those that can; None where no column is held."""
+        if self.avail is None:
+            return ws @ growth, growth, None
+        A = self.avail[m]
+        E, Ea = ws.sum(), ws @ A                       # the pool's exposure, and the part of it that can be held
+        live = Ea > 0
+        k = np.where(live, E / np.where(live, Ea, 1.0), 0.0)[self.pidx]
+        a = A[:, self.pidx]
+        N = (ws[:, None] * a * growth).sum(0)
+        inv = np.where(live, 1 / np.where(live, Ea, 1.0), 0.0)[self.pidx]
+        return k * N, (inv - k * inv * a) * N + k * a * growth, live[self.pidx]
+
     def _parts(self, w):
         total, parts = 0.0, {}
         for j, m in self.masks.items():
             share, carry = self.s.pool_share[self.s.pool_keys[j]], self.carry[self.s.pool_keys[j][0]]
             ws = w[m]
+            H, dH, live = self._held(j, m, ws, self.growth[m])
             # by the pool's base, not ws.sum(): what is above the base is borrowed
-            g = ws @ self.growth[m] / share - (ws.sum() / share - 1) * carry
+            g = H / share - (ws.sum() / share - 1) * carry
+            dg = (dH - carry) / share                   # d g / d w: columns x days
+            if live is not None and not live.all():
+                g = np.where(live, g, 1.0)
+                dg = np.where(live, dg, 0.0)
             ge = g[self.ends]
             carried = np.r_[1.0, np.cumprod(ge)[:-1]]
             total = total + share * carried[self.pidx] * g
-            parts[j] = (m, g, ge, carried)
+            parts[j] = (m, g, ge, carried, dg)
         return total, parts
 
     def withdrawal(self, w, paths):
@@ -168,15 +206,15 @@ class Rebalanced:
         gR = gR / (1 + R) / len(band)
         # d R / d w from the month-end equities' gradients
         pre = {}
-        for j, (m, g, ge, carried) in parts.items():
-            share, carry = self.s.pool_share[self.s.pool_keys[j]], self.carry[self.s.pool_keys[j][0]]
-            d = (self.growth[m][:, self.ends] - carry[self.ends]) / share / ge
-            pre[j] = (m, g, carried, np.cumsum(d, axis=1) - d, share, carry)
+        for j, (m, g, ge, carried, dg) in parts.items():
+            share = self.s.pool_share[self.s.pool_keys[j]]
+            d = dg[:, self.ends] / ge
+            pre[j] = (m, g, carried, np.cumsum(d, axis=1) - d, share, dg)
         dE = np.zeros((len(me), n))
         for i, t in enumerate(me):
             p = self.pidx[t]
-            for m, g, carried, s_excl, share, carry in pre.values():
-                dE[i, m] = share * carried[p] * (g[t] * s_excl[:, p] + (self.growth[m][:, t] - carry[t]) / share)
+            for m, g, carried, s_excl, share, dg in pre.values():
+                dE[i, m] = share * carried[p] * (g[t] * s_excl[:, p] + dg[:, t])
         dR = (dE[1:] - (1 + R)[:, None] * dE[:-1]) / E[:-1, None]
         grad = gR @ dR
         return -float(W[band].mean()), -grad, float(W[order[k]])
@@ -185,11 +223,11 @@ class Rebalanced:
         """(the book's equity on every day, its gradient: columns x days), the same terms as withdrawal()'s."""
         eq, parts = self._parts(w)
         dE = np.zeros((len(w), len(self.days)))
-        for j, (m, g, ge, carried) in parts.items():
-            share, carry = self.s.pool_share[self.s.pool_keys[j]], self.carry[self.s.pool_keys[j][0]]
-            d = (self.growth[m][:, self.ends] - carry[self.ends]) / share / ge
+        for j, (m, g, ge, carried, dg) in parts.items():
+            share = self.s.pool_share[self.s.pool_keys[j]]
+            d = dg[:, self.ends] / ge
             s_excl = (np.cumsum(d, axis=1) - d)[:, self.pidx]
-            dE[m] = share * carried[self.pidx] * (g * s_excl + (self.growth[m] - carry) / share)
+            dE[m] = share * carried[self.pidx] * (g * s_excl + dg)
         return eq, dE
 
     def sortino(self, w):
@@ -238,18 +276,18 @@ class Rebalanced:
         _, parts = self._parts(w)
 
         def pieces(j):
-            m, g, ge, carried = parts[j]
-            share, carry = self.s.pool_share[self.s.pool_keys[j]], self.carry[self.s.pool_keys[j][0]]
-            d = (self.growth[m][:, self.ends] - carry[self.ends]) / share / ge   # runs x periods
-            return m, g, carried[self.pidx], np.cumsum(d, axis=1) - d, share, carry
+            m, g, ge, carried, dg = parts[j]
+            share = self.s.pool_share[self.s.pool_keys[j]]
+            d = dg[:, self.ends] / ge   # runs x periods
+            return m, g, carried[self.pidx], np.cumsum(d, axis=1) - d, share, dg
 
-        mM, gM, cM, sM, shM, carM = pieces(jm)
-        held = w[mM] @ (self.growth[mM] * self.mfac[mM])
+        mM, gM, cM, sM, shM, dgM = pieces(jm)
+        held, d_held, _ = self._held(jm, mM, w[mM], self.growth[mM] * self.mfac[mM])
         H = cM * held
         L = self.s.buying_power_mult * shM * cM * gM
         r = jr is not None and jr in self.masks
         if r:
-            mR, gR, cR, sR, shR, carR = pieces(jr)
+            mR, gR, cR, sR, shR, dgR = pieces(jr)
             L = L + self.s.buying_power_mult * self.s.collateral_in_pool * shR * cR * gR
         if L.min() <= 0:
             return -1.0, np.zeros(len(w))      # the collateral is gone: no mix like this is allowed
@@ -257,11 +295,11 @@ class Rebalanced:
         t = int(np.argmin(room))
         p = self.pidx[t]
         dH, dL = np.zeros(len(w)), np.zeros(len(w))
-        dH[mM] = cM[t] * (self.growth[mM][:, t] * self.mfac[mM][:, t] + held[t] * sM[:, p])
-        dL[mM] = self.s.buying_power_mult * shM * cM[t] * (gM[t] * sM[:, p] + (self.growth[mM][:, t] - carM[t]) / shM)
+        dH[mM] = cM[t] * (d_held[:, t] + held[t] * sM[:, p])
+        dL[mM] = self.s.buying_power_mult * shM * cM[t] * (gM[t] * sM[:, p] + dgM[:, t])
         if r:
             dL[mR] = self.s.buying_power_mult * self.s.collateral_in_pool * shR * cR[t] * (
-                gR[t] * sR[:, p] + (self.growth[mR][:, t] - carR[t]) / shR)
+                gR[t] * sR[:, p] + dgR[:, t])
         return room[t], -(dH * L[t] - H[t] * dL) / L[t] ** 2
 
 
@@ -288,6 +326,7 @@ class Spec:
         self.clusters, self.cluster_max = [], None
         self.strategies, self.strategy_max = [], None
         self.risk_groups, self.risk_max, self.run_cov = [], None, None
+        self.caps = []           # (runs, the most of what the book holds they may be together)
         # runs whose most weight is a constraint over their columns; the rest have it only per
         # column, and join this set when a fit breaks it (a few hundred rows slow SLSQP badly)
         self.hi_rows = set()
@@ -307,6 +346,9 @@ class Spec:
         s.__dict__.update(self.__dict__)
         s.run, s.tier = self.run[keep], self.tier[keep]
         return s
+
+
+STAGE_FLOOR = 0.5       # of a pool's exposure: the least that can be held from the first day (a choice; optimize)
 
 
 def risk_shares(w, G, C):
@@ -434,6 +476,12 @@ def optimize(s, units, days, pools, starts, spec, label="", say=print):
         S = S[S.sum(axis=1) > 0]
         cons.append({"type": "ineq", "fun": lambda w, S=S: spec.strategy_max * w.sum() - S @ w,
                      "jac": lambda w, S=S: spec.strategy_max * np.ones((len(S), n)) - S})
+    # runs that are limited together (those with a short history): at most their cap of what the book holds
+    for runs, most in spec.caps:
+        g_ = np.isin(spec.run, runs).astype(float)
+        if g_.any():
+            cons.append({"type": "ineq", "fun": lambda w, g_=g_, a=most: a * w.sum() - g_ @ w,
+                         "jac": lambda w, g_=g_, a=most: a * ones - g_})
     # a group's share of the book's risk: at most risk_max
     if spec.risk_max is not None:
         R = np.array([np.isin(spec.run, g).astype(float) for g in spec.risk_groups])
@@ -444,26 +492,80 @@ def optimize(s, units, days, pools, starts, spec, label="", say=print):
     if spec.builder == "cagr_dd":
         cons.append({"type": "ineq", "fun": lambda w: spec.max_dd - ev(w)[2], "jac": lambda w: -ev(w)[3]})
     bounds = [tuple(b) for b in bounds]
+    # Columns that join later (Rebalanced.avail): until all can be held, those that can hold the others' shares, so
+    # a column is held above its weight in the early stages. Two limits keep those stages a portfolio like the one
+    # held: in each pool, what can be held from the first day is at least STAGE_FLOOR of the pool's exposure (so
+    # nothing is ever scaled by more than 1 / STAGE_FLOOR); and in every stage before all can be held, a strategy
+    # is at most strategy_max of what its pool then holds (stage_cons, linear, added for the stages a fit breaks,
+    # as hi_cons is).
+    St, stage_rows, S_all = None, set(), np.zeros((0, n))
+    if book.avail is not None:
+        St = np.unique(book.avail, axis=1).astype(float)          # columns x stages
+        St = St[:, ~St.all(0)]
+        if spec.strategy_max is not None:
+            S_all = np.array([np.isin(spec.run, g).astype(float) for g in spec.strategies])
+            S_all = S_all[S_all.sum(axis=1) > 0]
+        a0 = book.avail[:, 0].astype(float)
+        for j, m in masks.items():
+            if (a0[m] == 0).any():
+                row = np.where(m, a0 - STAGE_FLOOR, 0.0)
+                cons.append({"type": "ineq", "fun": lambda w, row=row: row @ w, "jac": lambda w, row=row: row})
+
+    def stage_row(si, j, q):
+        """The row whose product with w is how far strategy si is above strategy_max of pool j's holdings in stage q."""
+        return np.where(masks[j], (S_all[si] - spec.strategy_max) * St[:, q], 0.0)
+
+    def stage_cons():
+        if not stage_rows:
+            return []
+        A = np.array([stage_row(*r) for r in sorted(stage_rows)])
+        return [{"type": "ineq", "fun": lambda w, A=A: -(A @ w), "jac": lambda w, A=A: -A}]
+
+    def stage_excess(w):
+        """{(strategy, pool, its worst stage): how far above}, for the strategies above the limit in an early stage."""
+        out = {}
+        if St is None or not St.shape[1] or not len(S_all):
+            return out
+        for j, m in masks.items():
+            held = (S_all[:, m] * w[m]) @ St[m]                    # strategies x stages
+            x = held - spec.strategy_max * (w[m] @ St[m])
+            for si in np.flatnonzero(x.max(axis=1) > 1e-7):
+                out[(int(si), j, int(np.argmax(x[si])))] = float(x[si].max())
+        return out
+
+    def broken_stage(w):
+        return set(stage_excess(w))
+
+    def short_by(w):
+        """How far the mix is from meeting every constraint (0: it meets them)."""
+        worst = max([0.0] + [-float(np.min(np.atleast_1d(c["fun"](w)))) for c in cons])
+        worst = max([worst] + list(stage_excess(w).values()))
+        return worst
 
     def feasible_mix(w):
-        for c in cons:
-            if np.min(np.atleast_1d(c["fun"](w))) < -1e-6:
-                return False
-        return not broken_hi(w) and all(lo - 1e-9 <= x <= hi + 1e-9 for x, (lo, hi) in zip(w, bounds))
+        return short_by(w) <= 1e-6 and not broken_hi(w) and not broken_stage(w) and all(
+            lo - 1e-9 <= x <= hi + 1e-9 for x, (lo, hi) in zip(w, bounds))
 
     best, best_any = None, None
     for k, w0 in enumerate(starts):
         t0 = time.time()
-        for _ in range(6):
+        for _ in range(6 if St is None else 12):
             res = minimize(lambda w: ev(w)[0], w0, jac=lambda w: ev(w)[1], method="SLSQP", bounds=bounds,
-                           constraints=cons + hi_cons(), options={"maxiter": 300, "ftol": 1e-10})
+                           constraints=cons + hi_cons() + stage_cons(), options={"maxiter": 300, "ftol": 1e-10})
             w = np.clip(res.x, 0, None)
-            broke = broken_hi(w) - spec.hi_rows
-            if not broke:
+            if not res.success:
+                say(f"  {label}start {k + 1}: the solver stopped: {res.message} (short by {short_by(w):.4f})", flush=True)
+            broke, early = broken_hi(w) - spec.hi_rows, broken_stage(w) - stage_rows
+            if not broke and not early:
                 break
-            say(f"  {label}start {k + 1}: {len(broke)} strategies above their most weight across pools; refitting "
-                  f"with that as a constraint", flush=True)
+            if broke:
+                say(f"  {label}start {k + 1}: {len(broke)} strategies above their most weight across pools; refitting "
+                      f"with that as a constraint", flush=True)
+            if early:
+                say(f"  {label}start {k + 1}: {len(early)} strategies above the book's most for one strategy before "
+                      f"every strategy could be traded; refitting with that as a constraint", flush=True)
             spec.hi_rows |= broke
+            stage_rows |= early
             w0 = w
         feasible = feasible_mix(w)
         curve = book.curve(w)
@@ -480,8 +582,10 @@ def optimize(s, units, days, pools, starts, spec, label="", say=print):
               f"{res.nit} iterations, {time.time() - t0:.0f}s", flush=True)
         if feasible and (best is None or score > best[1]):
             best = (w, score)
-        if best_any is None or score > best_any[1]:
-            best_any = (w, score)
+        # when no start meets the constraints, the one that comes nearest is the best found
+        gap = short_by(w)
+        if best_any is None or gap < best_any[1]:
+            best_any = (w, gap)
     if best is not None:
         return best[0], True
     return best_any[0], False
@@ -602,8 +706,17 @@ def meet_tiers(s, w0, pools, spec):
     return np.minimum(w, hi_col)
 
 
+def rebased(units):
+    """Each row over its first value, so it starts from 1; a row whose first days are NaN (a run that could not be
+    traded yet) starts from 1 on the first day it has a value, and stays NaN before."""
+    if not np.isnan(units[:, 0]).any():
+        return units / units[:, :1]
+    ok = ~np.isnan(units)
+    first = np.where(ok.any(1), ok.argmax(1), 0)
+    return units / units[np.arange(len(units)), first][:, None]
+
+
 def window(units, days, lo, hi):
-    """units and days restricted to [lo, hi], each run re-based to 1 on the first day."""
+    """units and days restricted to [lo, hi], each run re-based to 1 on the first day (its first there, if later)."""
     m = (days >= np.datetime64(lo)) & (days <= np.datetime64(hi))
-    u = units[:, m]
-    return u / u[:, :1], days[m]
+    return rebased(units[:, m]), days[m]
