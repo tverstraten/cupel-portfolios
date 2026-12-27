@@ -143,10 +143,28 @@ def expected(manifest, parts):
     return out
 
 
+def same_table(a, b):
+    """Whether two tables have the same columns and rows: floats to 1e-12 of their size (Windows' and Linux's math
+    libraries differ in a sine's last digit), everything else exactly."""
+    if not a.schema.equals(b.schema) or a.num_rows != b.num_rows:
+        return False
+    for name in a.column_names:
+        x, y = a[name], b[name]
+        if pa.types.is_floating(x.type):
+            if x.null_count or y.null_count:
+                if x.is_null().to_pylist() != y.is_null().to_pylist():
+                    return False
+            if not np.allclose(x.to_numpy(), y.to_numpy(), rtol=1e-12, atol=0, equal_nan=True):
+                return False
+        elif not x.equals(y):
+            return False
+    return True
+
+
 def same_release(manifest, parts, folder):
-    """Whether the release in `folder` holds what `build()` makes: the same parts with the same rows. (Not the same
-    bytes: a Parquet file names the library version that wrote it, so another version of pyarrow writes other bytes
-    for the same table. The files in the repository are the ones every test reads; this says they are this script's.)"""
+    """Whether the release in `folder` holds what `build()` makes: the same parts with the same rows
+    (same_table). (Not the same bytes: a Parquet file names the library version that wrote it, so another version of
+    pyarrow writes other bytes for the same table. The files in the repository are the ones every test reads; this says they are this script's.)"""
     kept = json.loads((folder / "manifest.json").read_text(encoding="utf-8"))
     names = lambda m: {**m, "parts": [p["part"] for p in m["parts"]]}  # noqa: E731
     if names(kept) != names(manifest):
@@ -154,7 +172,7 @@ def same_release(manifest, parts, folder):
     for k, v in parts.items():
         have = (folder / k).read_bytes()
         if k.endswith(".parquet"):
-            if not pq.read_table(io.BytesIO(have)).equals(pq.read_table(io.BytesIO(v))):
+            if not same_table(pq.read_table(io.BytesIO(have)), pq.read_table(io.BytesIO(v))):
                 return False
         elif json.loads(have) != json.loads(v):
             return False

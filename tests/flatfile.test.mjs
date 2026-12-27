@@ -5,7 +5,7 @@
 // Also validates sample/manifest.json and sample/reference.json against release-schema.json
 // using Python's jsonschema.Draft202012Validator.
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -155,7 +155,10 @@ describe("openFolderSource (src/lib/foldersource.js) — API-path parity", () =>
 
 describe("release-schema.json validates sample files (Draft202012Validator)", () => {
   it("sample/manifest.json and sample/reference.json pass jsonschema Draft202012Validator", () => {
-    execFileSync("python", ["-I", path.join(APP, "tests", "validate-schema.py")], {
+    // the Python this machine has: `python` on Windows and GitHub, only `python3` on Mint; PYTHON names another
+    const python = [process.env.PYTHON, "python", "python3"].find((p) => p && !spawnSync(p, ["--version"]).error);
+    assert.ok(python, "no Python on this machine: the sample could not be checked against release-schema.json");
+    execFileSync(python, ["-I", path.join(APP, "tests", "validate-schema.py")], {
       cwd: APP,
       stdio: "pipe",
       encoding: "utf8",
