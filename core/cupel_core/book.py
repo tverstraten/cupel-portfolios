@@ -364,7 +364,7 @@ def young_most(first, last):
     return next((m for y, m in YOUNG_YEARS if own < y), None)
 
 
-STAGE_FLOOR = 0.5       # of a pool's exposure: the least that can be held from the first day (a choice; optimize)
+STAGE_FLOOR = 0.5       # of a pool's exposure: the least that has a value from the first day (a choice; optimize)
 
 
 def risk_shares(w, G, C):
@@ -508,80 +508,40 @@ def optimize(s, units, days, pools, starts, spec, label="", say=print):
     if spec.builder == "cagr_dd":
         cons.append({"type": "ineq", "fun": lambda w: spec.max_dd - ev(w)[2], "jac": lambda w: -ev(w)[3]})
     bounds = [tuple(b) for b in bounds]
-    # Columns that join later (Rebalanced.avail): until all can be held, those that can hold the others' shares, so
-    # a column is held above its weight in the early stages. Two limits keep those stages a portfolio like the one
-    # held: in each pool, what can be held from the first day is at least STAGE_FLOOR of the pool's exposure (so
-    # nothing is ever scaled by more than 1 / STAGE_FLOOR); and in every stage before all can be held, a strategy
-    # is at most strategy_max of what its pool then holds (stage_cons, linear, added for the stages a fit breaks,
-    # as hi_cons is).
-    St, stage_rows, S_all = None, set(), np.zeros((0, n))
+    # Columns that join later (Rebalanced.avail): until then those that have a value hold their shares, in proportion.
+    # In each pool, what has one from the first day is at least STAGE_FLOOR of the pool's exposure, so a column is never
+    # held at more than 1 / STAGE_FLOOR times its weight. Without it a fit holds a trace of a few early columns, scaled
+    # up to the whole pool for the years before the others: a history of another mix than the one held.
     if book.avail is not None:
-        St = np.unique(book.avail, axis=1).astype(float)          # columns x stages
-        St = St[:, ~St.all(0)]
-        if spec.strategy_max is not None:
-            S_all = np.array([np.isin(spec.run, g).astype(float) for g in spec.strategies])
-            S_all = S_all[S_all.sum(axis=1) > 0]
         a0 = book.avail[:, 0].astype(float)
         for j, m in masks.items():
             if (a0[m] == 0).any():
                 row = np.where(m, a0 - STAGE_FLOOR, 0.0)
                 cons.append({"type": "ineq", "fun": lambda w, row=row: row @ w, "jac": lambda w, row=row: row})
 
-    def stage_row(si, j, q):
-        """The row whose product with w is how far strategy si is above strategy_max of pool j's holdings in stage q."""
-        return np.where(masks[j], (S_all[si] - spec.strategy_max) * St[:, q], 0.0)
-
-    def stage_cons():
-        if not stage_rows:
-            return []
-        A = np.array([stage_row(*r) for r in sorted(stage_rows)])
-        return [{"type": "ineq", "fun": lambda w, A=A: -(A @ w), "jac": lambda w, A=A: -A}]
-
-    def stage_excess(w):
-        """{(strategy, pool, its worst stage): how far above}, for the strategies above the limit in an early stage."""
-        out = {}
-        if St is None or not St.shape[1] or not len(S_all):
-            return out
-        for j, m in masks.items():
-            held = (S_all[:, m] * w[m]) @ St[m]                    # strategies x stages
-            x = held - spec.strategy_max * (w[m] @ St[m])
-            for si in np.flatnonzero(x.max(axis=1) > 1e-7):
-                out[(int(si), j, int(np.argmax(x[si])))] = float(x[si].max())
-        return out
-
-    def broken_stage(w):
-        return set(stage_excess(w))
-
     def short_by(w):
         """How far the mix is from meeting every constraint (0: it meets them)."""
-        worst = max([0.0] + [-float(np.min(np.atleast_1d(c["fun"](w)))) for c in cons])
-        worst = max([worst] + list(stage_excess(w).values()))
-        return worst
+        return max([0.0] + [-float(np.min(np.atleast_1d(c["fun"](w)))) for c in cons])
 
     def feasible_mix(w):
-        return short_by(w) <= 1e-6 and not broken_hi(w) and not broken_stage(w) and all(
+        return short_by(w) <= 1e-6 and not broken_hi(w) and all(
             lo - 1e-9 <= x <= hi + 1e-9 for x, (lo, hi) in zip(w, bounds))
 
     best, best_any = None, None
     for k, w0 in enumerate(starts):
         t0 = time.time()
-        for _ in range(6 if St is None else 12):
+        for _ in range(6):
             res = minimize(lambda w: ev(w)[0], w0, jac=lambda w: ev(w)[1], method="SLSQP", bounds=bounds,
-                           constraints=cons + hi_cons() + stage_cons(), options={"maxiter": 300, "ftol": 1e-10})
+                           constraints=cons + hi_cons(), options={"maxiter": 300, "ftol": 1e-10})
             w = np.clip(res.x, 0, None)
             if not res.success:
                 say(f"  {label}start {k + 1}: the solver stopped: {res.message} (short by {short_by(w):.4f})", flush=True)
-            broke, early = broken_hi(w) - spec.hi_rows, broken_stage(w) - stage_rows
-            if not broke and not early:
+            broke = broken_hi(w) - spec.hi_rows
+            if not broke:
                 break
-            if broke:
-                say(f"  {label}start {k + 1}: {len(broke)} strategies above their most weight across pools; refitting "
-                      f"with that as a constraint", flush=True)
-            if early:
-                say(f"  {label}start {k + 1}: {len(early)} strategies above the book's most for one strategy before "
-                      f"every strategy could be traded; refitting with that as a constraint", flush=True)
+            say(f"  {label}start {k + 1}: {len(broke)} strategies above their most weight across pools; refitting "
+                  f"with that as a constraint", flush=True)
             spec.hi_rows |= broke
-            stage_rows |= early
             w0 = w
         feasible = feasible_mix(w)
         curve = book.curve(w)
