@@ -17,9 +17,14 @@ QS = (0.05, 0.25, 0.5, 0.75, 0.95)
 
 
 def book_arrays(s, rel, holdings, window=None):
-    """(days, units: holdings x days, pools: each holding's pool index, mfac) of the holdings over the days every one
-    of them covers: from the latest first day to the earliest last day, on every day any of them has a bar; a run's
-    equity (and the rate) carried forward over a day it has none. A USD run's curve is in the book's currency."""
+    """(days, units: holdings x days, pools: each holding's pool index, mfac) of the holdings, on every day any of
+    them has a bar, to the earliest last day; a run's equity (and the rate) carried forward over a day it has none.
+    A USD run's curve is in the book's currency.
+
+    The first day is the first on which every pool that holds something has a holding that could be traded: no
+    holding is left out, and the days are not cut short, for a later tradable-from date (the first day of its
+    backtest). Such a holding's units are NaN before that date: it is held from then, and until then the holdings
+    of its pool that could be traded hold the pool's whole exposure (book.Rebalanced)."""
     if not holdings:
         raise CoreError("the book holds nothing")
     curves = []
@@ -33,7 +38,11 @@ def book_arrays(s, rel, holdings, window=None):
         if run["sleeve"] != h["sleeve"]:
             raise CoreError(f"run {h['run']} is a {run['sleeve']} run: it cannot be held in {h['sleeve']} money")
         curves.append(rel.curve(h["run"]))
-    lo = max(d[0] for d, _, _ in curves)
+    first = {}
+    for h, (d, _, _) in zip(holdings, curves):
+        key = (h["sleeve"], bool(h["lever"]))
+        first[key] = min(first.get(key, d[0]), d[0])
+    lo = max(first.values())
     hi = min(d[-1] for d, _, _ in curves)
     if window:
         lo = max(lo, np.datetime64(window[0])) if window[0] else lo
@@ -47,12 +56,22 @@ def book_arrays(s, rel, holdings, window=None):
     units, mfac = [], []
     for h, (d, v, m) in zip(holdings, curves):
         u = B.asof(days, d, v) * (fx_on if (h["sleeve"] == "USD" and fx_on is not None) else 1)
-        if np.isnan(u).any():
+        if np.isnan(u[days >= d[0]]).any() or not (days >= d[0]).any():
             raise CoreError(f"run {h['run']} has no value on some of the book's days (a missing exchange rate?)")
-        units.append(u / u[0])
+        units.append(u)
         mfac.append(np.maximum(1.0, np.nan_to_num(B.asof(days, d, m), nan=1.0)))
     pools = np.array([s.pool_keys.index((h["sleeve"], bool(h["lever"]))) for h in holdings])
-    return days, np.array(units), pools, np.array(mfac)
+    return days, B.rebased(np.array(units)), pools, np.array(mfac)
+
+
+def joins_of(rel, holdings, days):
+    """The holdings that could not be traded on the book's first day: [{run, name, tradable_from}], once a run."""
+    out = {}
+    for h in holdings:
+        d = rel.curve(h["run"])[0]
+        if d[0] > days[0]:
+            out[h["run"]] = {"run": h["run"], "name": rel.runs[h["run"]]["name"], "tradable_from": str(d[0])}
+    return sorted(out.values(), key=lambda j: (j["tradable_from"], j["run"]))
 
 
 def with_cash(s, units, pools, w, mfac):
@@ -154,6 +173,7 @@ def evaluate(s, extra, rel, holdings, window=None, detail=True):
     out = {"as_of": rel.as_of, "rating_method": rel.rating_method, "currency": s.ccy, "capital": s.book_cad,
            "first_day": str(days[0]), "last_day": str(days[-1]), "days": int(len(days)),
            "cash": {pool_label(s.pool_keys[j]): share for j, share in cash.items()},
+           "joins": joins_of(rel, holdings, days),
            "breaks": broken,
            "labels": ["hindsight experiment: fixed weights replayed over the past, chosen knowing it",
                       "strategy weights are not orders, and a curve scaled to a balance is a standardized model"]}

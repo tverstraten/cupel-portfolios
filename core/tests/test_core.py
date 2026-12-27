@@ -210,6 +210,44 @@ def test_the_optimizer_gives_the_expected_weights():
     assert best["withdrawal"]["withdrawal"] > exp["book"]["withdrawal"]
 
 
+def test_a_holding_joins_on_its_tradable_from_date_and_what_could_be_traded_holds_everything_before():
+    import numpy as np
+    from cupel_core import book as B
+    s, _, _ = load()
+    # run 103 could not be traded on the book's first day: the book is not cut short for it, and it is said
+    got = s.evaluate(book(), detail=False)
+    assert got["first_day"] == "2010-01-04", got["first_day"]
+    assert [(j["run"], j["tradable_from"]) for j in got["joins"]] == [(103, "2010-02-15")], got["joins"]
+    # until the first rebalance after that date the book is the one without it, its weight held by the rest of its
+    # pool in proportion to their weights
+    b = book()
+    w103 = b["holdings"][2]["weight"]
+    rest = b["holdings"][0]["weight"] + b["holdings"][1]["weight"]
+    for h in b["holdings"][:2]:
+        h["weight"] *= (rest + w103) / rest
+    del b["holdings"][2]
+    alone = s.evaluate(b, detail=False)
+    assert alone["joins"] == []
+    n = sum(d < "2010-03-01" for d in got["curve"]["days"])
+    assert n > 30 and got["curve"]["days"][:n] == alone["curve"]["days"][:n]
+    assert np.allclose(got["curve"]["equity"][:n], alone["curve"]["equity"][:n], rtol=1e-12)
+    assert not np.allclose(got["curve"]["equity"][n:n + 40], alone["curve"]["equity"][n:n + 40], rtol=1e-9)
+    # a pool whose only holding has a later date starts there: nothing could be held in it before
+    from make_fixture import US_BOOK
+    u = copy.deepcopy(US_BOOK)
+    u["holdings"] = [{"run": 203, "sleeve": "USD", "lever": False, "weight": 1.0}]
+    only = s.evaluate(u, detail=False)
+    assert only["first_day"] == "2010-03-29" and only["joins"] == [], (only["first_day"], only["joins"])
+    # the optimizer's limits by years of a strategy's own history: under 3 not a candidate, then 5%, 10%, none
+    day = np.datetime64
+    assert B.young_most(day("2020-01-01"), day("2022-06-01")) == 0.0
+    assert B.young_most(day("2020-01-01"), day("2024-06-01")) == 0.05
+    assert B.young_most(day("2020-01-01"), day("2027-06-01")) == 0.10
+    assert B.young_most(day("2010-01-01"), day("2025-12-31")) is None
+    found = s.optimize(book(), "withdrawal", [101, 102, 103, 104, 201, 202, 203], starts=1)
+    assert found["left_out"] == [] and found["evaluation"]["first_day"] == "2010-01-04"
+
+
 def test_the_optimizer_keeps_the_accounts_rules():
     s, _, _ = load()
     got = s.optimize(book(), "withdrawal", [101, 104, 201], starts=1)

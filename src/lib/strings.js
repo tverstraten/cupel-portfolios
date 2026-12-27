@@ -90,6 +90,7 @@ export const STRINGS = {
     "res.title": "Results",
     "res.evaluate": "Work it out", "res.need": "Add an account and at least one strategy first.",
     "res.asOf": "Data as of {asOf}. {first} to {last}, {days} trading days.",
+    "res.joins": "Could not be traded on the first day, so each is held from its tradable-from date; before it, the strategies that could be traded hold its share: {list}.",
     "res.withdrawal": "Withdrawal", "res.withdrawal.sub": "{amount} {ccy} a year, rising {inflation} a year, for {years} years, with a {ruin} chance of running out",
     "res.withdrawalFlat": "With no yearly rise", "res.cagr": "Growth a year", "res.sortino": "Sortino", "res.drawdown": "Worst fall",
     "res.drawdown.sub": "{from} to {to}", "res.underWater": "Longest under water", "res.underWater.sub": "{days} days from {from}",
@@ -111,6 +112,7 @@ export const STRINGS = {
     "opt.maxdd": "Worst fall allowed (%)", "opt.run": "Find the weights", "opt.use": "Use these weights",
     "opt.infeasible": "No mix met every rule; this is the closest found.",
     "opt.note": "Fitted to these accounts and this list as given.",
+    "opt.leftOut": "Left out, with under 3 years of its own history since its tradable-from date: {list}.",
     "opt.need": "Add at least two strategies to choose among.",
   },
 
@@ -197,6 +199,7 @@ export const STRINGS = {
     "res.title": "Résultats",
     "res.evaluate": "Calculer", "res.need": "Ajoutez d'abord un compte et au moins une stratégie.",
     "res.asOf": "Données en date du {asOf}. Du {first} au {last}, {days} jours de bourse.",
+    "res.joins": "Ne pouvaient pas être négociées le premier jour ; chacune est détenue à partir de sa date de négociabilité, et avant cette date les stratégies négociables détiennent sa part : {list}.",
     "res.withdrawal": "Retrait", "res.withdrawal.sub": "{amount} {ccy} par année, en hausse de {inflation} par année, pendant {years} ans, avec un risque d'épuisement de {ruin}",
     "res.withdrawalFlat": "Sans hausse annuelle", "res.cagr": "Croissance annuelle", "res.sortino": "Sortino", "res.drawdown": "Pire baisse",
     "res.drawdown.sub": "du {from} au {to}", "res.underWater": "Plus longue période sous le sommet", "res.underWater.sub": "{days} jours à partir du {from}",
@@ -218,6 +221,7 @@ export const STRINGS = {
     "opt.maxdd": "Pire baisse permise (%)", "opt.run": "Trouver les poids", "opt.use": "Utiliser ces poids",
     "opt.infeasible": "Aucune combinaison ne respecte toutes les règles ; voici la plus proche trouvée.",
     "opt.note": "Ajusté à ces comptes et à cette liste telle quelle.",
+    "opt.leftOut": "Exclues, avec moins de 3 ans d'historique propre depuis leur date de négociabilité : {list}.",
     "opt.need": "Ajoutez au moins deux stratégies entre lesquelles choisir.",
   },
 };

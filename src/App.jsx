@@ -541,6 +541,7 @@ function Results({ t, f, book, pools, names, result, stale, evaluate, busy, ccy 
       {r && (
         <div data-testid="result">
           <p className="mute">{t("res.asOf", { asOf: r.as_of, first: r.first_day, last: r.last_day, days: r.days })}</p>
+          {r.joins?.length > 0 && <p className="mute" data-testid="joins">{t("res.joins", { list: r.joins.map((j) => `${j.name} ${j.tradable_from}`).join(", ") })}</p>}
           <p className="label">{t("res.label.hindsight")}</p>
           <p className="label">{t("res.label.scaling")}</p>
           {r.ruined ? <p className="bad" data-testid="ruined">{t("res.ruined", { day: r.ruined_on })}</p> : (
@@ -623,6 +624,7 @@ function Optimize({ t, f, core, book, setBook, names, pools, said, setSaid, busy
         <div data-testid="opt-found">
           {!found.feasible && <p className="bad">{t("opt.infeasible")}</p>}
           <p className="mute">{t("opt.note")}</p>
+          {found.left_out?.length > 0 && <p className="notice" data-testid="opt-left-out">{t("opt.leftOut", { list: found.left_out.map((j) => `${j.name} ${j.tradable_from}`).join(", ") })}</p>}
           <div className="tiles">
             <Tile label={t("res.withdrawal")} value={f.pct(found.evaluation.withdrawal)} testid="opt-withdrawal" raw={found.evaluation.withdrawal} />
             <Tile label={t("res.cagr")} value={f.pct(found.evaluation.cagr)} />

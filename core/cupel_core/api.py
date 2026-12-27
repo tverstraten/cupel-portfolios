@@ -88,7 +88,9 @@ class Session:
         """The weights of the given strategies that best meet the builder, for the book's accounts: cupel's own
         optimizer (book.optimize) over the list as given. It applies the accounts' rules (what may borrow, what may
         sell short, the buying power); it does not apply a cupel book's screens, tiers or family limits, which are
-        cupel's choices for its own examples. Returns {holdings, feasible, evaluation}."""
+        cupel's choices for its own examples. A strategy that could not be traded on the book's first day is held
+        from its tradable-from date, within cupel's limits by years of its own history (book.young_most); one with
+        too little is left out, and said. Returns {holdings, feasible, evaluation, left_out}."""
         if builder not in BUILDERS:
             raise CoreError(f"{builder!r} is not a builder: {', '.join(BUILDERS)}")
         if builder == "cagr_dd" and not (max_dd and 0 < float(max_dd) < 1):
@@ -98,18 +100,44 @@ class Session:
         runs = list(dict.fromkeys(int(r) for r in runs))
         if not runs:
             raise CoreError("no strategies were given to choose among")
-        cols, col_run = [], []
-        for i, rid in enumerate(runs):
-            run = rel.runs.get(rid)
-            if run is None:
+        for rid in runs:
+            if rid not in rel.runs:
                 raise CoreError(f"run {rid} is not in this release (as of {rel.as_of})")
-            margin = rel.curve(rid)[2]
-            margin_unknown = bool(run.get("shorts")) and bool(np.isnan(margin).all())
-            for k in s.pool_keys:
-                if k[0] == run["sleeve"] and (not run.get("shorts") or extra["pools"][k]["may_short"]) \
-                        and not (k[1] and margin_unknown):
-                    cols.append({"run": rid, "sleeve": k[0], "lever": k[1], "weight": 0.0})
-                    col_run.append(i)
+
+        def columns(of):
+            cols, col_run = [], []
+            for i, rid in enumerate(of):
+                run = rel.runs[rid]
+                margin = rel.curve(rid)[2]
+                margin_unknown = bool(run.get("shorts")) and bool(np.isnan(margin).all())
+                for k in s.pool_keys:
+                    if k[0] == run["sleeve"] and (not run.get("shorts") or extra["pools"][k]["may_short"]) \
+                            and not (k[1] and margin_unknown):
+                        cols.append({"run": rid, "sleeve": k[0], "lever": k[1], "weight": 0.0})
+                        col_run.append(i)
+            return cols, col_run
+
+        def late(of, cols):
+            # {run: the most of the book it may be} for the runs that could not be traded on the book's first day
+            first = {}
+            for c in cols:
+                d = rel.curve(c["run"])[0][0]
+                key = (c["sleeve"], c["lever"])
+                first[key] = min(first.get(key, d), d)
+            if not first:
+                return {}
+            lo = max(first.values())
+            return {rid: B.young_most(rel.curve(rid)[0][0], rel.curve(rid)[0][-1]) for rid in of
+                    if rel.curve(rid)[0][0] > lo + B.LATE_DAYS}
+
+        young = late(runs, columns(runs)[0])
+        left_out = [{"run": rid, "name": rel.runs[rid]["name"], "tradable_from": str(rel.curve(rid)[0][0])}
+                    for rid in runs if young.get(rid) == 0.0]
+        runs = [rid for rid in runs if young.get(rid) != 0.0]
+        cols, col_run = columns(runs)
+        young = late(runs, cols)
+        if not runs:
+            raise CoreError("none of the strategies given has %d years of its own history" % B.YOUNG_MIN_YEARS)
         for k in s.pool_keys:
             if not any((c["sleeve"], c["lever"]) == k for c in cols):
                 raise CoreError(f"none of the strategies given may be held in the {pool_label(k)} accounts: their "
@@ -122,11 +150,16 @@ class Session:
                           float(max_dd) if max_dd else None)
             spec.run_mfac = np.array([mfac[col_run.index(i)] for i in range(len(runs))])
             spec.mfac_days = days
+            limited = [i for i, rid in enumerate(runs) if young.get(rid) is not None]
+            for i in limited:
+                spec.hi[i] = young[runs[i]]
+            if limited:
+                spec.caps = [(limited, B.YOUNG_TOGETHER)]
             rng = np.random.default_rng(SEED)
             w0 = [B.meet_tiers(s, x, pools, spec) for x in B.seeded_starts(s, pools, max(1, int(starts)), rng)]
             w, feasible = B.optimize(s, units, days, pools, w0, spec, say=say or (lambda *a, **k: None))
         held = [dict(c, weight=float(x)) for c, x in zip(cols, w) if x > HELD]
-        return {"builder": builder, "feasible": bool(feasible), "holdings": held,
+        return {"builder": builder, "feasible": bool(feasible), "holdings": held, "left_out": left_out,
                 "evaluation": evaluate(s, extra, rel, held, detail=False),
                 "note": "fitted to these accounts and this list as given; cupel's own examples add screens and limits"}
 

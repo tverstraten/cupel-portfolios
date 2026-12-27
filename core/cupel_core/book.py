@@ -348,6 +348,22 @@ class Spec:
         return s
 
 
+# a strategy that could not be traded on a book's first day (its tradable-from date is later) is a candidate once it
+# has YOUNG_MIN_YEARS of its own history; under YOUNG_YEARS[k][0] years it is at most YOUNG_YEARS[k][1] of the book,
+# and all those under the last of them at most YOUNG_TOGETHER together (choices; cupel's DECISIONS.md, 2026-12-17)
+YOUNG_MIN_YEARS, YOUNG_YEARS, YOUNG_TOGETHER = 3, ((5, 0.05), (10, 0.10)), 0.20
+LATE_DAYS = 7           # a first day this many days after the book's is a later tradable-from date
+
+
+def young_most(first, last):
+    """The most of a book a strategy tradable from `first`, with history to `last`, may be: 0.0 when it has under
+    YOUNG_MIN_YEARS of its own history (not a candidate), its limit under YOUNG_YEARS, None when it has none."""
+    own = (last - first).astype("timedelta64[D]").astype(float) / 365.25
+    if own < YOUNG_MIN_YEARS:
+        return 0.0
+    return next((m for y, m in YOUNG_YEARS if own < y), None)
+
+
 STAGE_FLOOR = 0.5       # of a pool's exposure: the least that can be held from the first day (a choice; optimize)
 
 
