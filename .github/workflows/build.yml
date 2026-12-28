@@ -8,6 +8,11 @@ on:
       - 'bin/**'
   workflow_dispatch:
 
+# Only the newest push is published: an older build still running is stopped
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   build-windows:
     runs-on: windows-latest
@@ -59,20 +64,29 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           name: cupel-windows
-          path: bin
+          path: built/windows
       - uses: actions/download-artifact@v4
         with:
           name: cupel-macos
-          path: bin
-      - name: Rename binaries
+          path: built/macos
+      # built/ holds this build alone: bin/ already has the last one's files, which a bin/*.dmg would match too
+      - name: Put this build in bin
         run: |
-          mv bin/cupel.exe bin/cupel-windows.exe
-          mv bin/*.dmg bin/cupel-macos.dmg
+          mv built/windows/cupel.exe bin/cupel-windows.exe
+          mv built/macos/*.dmg bin/cupel-macos.dmg
       - name: Commit and push
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "github-actions[bot]@users.noreply.github.com"
           git add bin/cupel-windows.exe bin/cupel-macos.dmg
-          git diff --cached --quiet && echo "No changes" && exit 0
+          if git diff --cached --quiet; then echo "No changes"; exit 0; fi
           git commit -m "Update binaries from CI build [skip ci]"
           git push
+      # the same two files on the releases page (the release "latest"), in place of the last build's
+      - name: Update the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release upload latest bin/cupel-windows.exe bin/cupel-macos.dmg --clobber
+          gh release edit latest --prerelease=false --latest \
+            --notes "The latest build of master: commit ${GITHUB_SHA::7}, built $(date -u +%Y-%m-%d)."
