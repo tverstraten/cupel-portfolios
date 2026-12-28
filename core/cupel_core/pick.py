@@ -1,0 +1,171 @@
+"""A portfolio built for a person's accounts: the strategies chosen and their weights fitted, as cupel builds its own
+sample portfolios (4_book.py, the "quick" build; cupel's design/books.md, "The public examples"). The steps, the limits
+and the order things are taken in are that build's, so the same accounts and the same data give the same portfolio.
+
+  1. The candidates: every backtest cupel would consider, a strategy's variations included: graded B or better, no
+     crypto (a release's candidates/<currency>.parquet, in the build's order).
+  2. Less those these accounts may not hold, those with too short a history, and near-copies (the better one stays).
+  3. A fit over all that are left finds which are held; then the weights of those are fitted again from three starts.
+
+The fitting itself is book.optimize's.
+"""
+import numpy as np
+
+from . import book as B
+from .accounts import pool_label
+from .settings import CoreError
+
+WINDOW_START = np.datetime64("2003-01-02")   # the samples' first day
+DUP_CORR = 0.99             # daily returns correlated at this or more: the same strategy twice
+STRATEGY_MOST = 0.20        # one strategy's most, of what the portfolio holds, in every account together
+RISK_MOST = 0.25            # the most of the portfolio's risk from one strategy, or from those that move together
+RISK_GROUP_CORR = 0.7       # daily returns correlated at this or more move together
+MAX_DD = 0.25               # the worst fall allowed when growth is the aim
+STARTS = 3
+HELD = 1e-6                 # held: a weight above this share of the capital
+FLOOR = 1e-3                # the least of a strategy the first fit chose, in the fits after it
+
+
+def first_value(v):
+    return v[int(np.argmax(~np.isnan(v)))]
+
+
+def cov_of(x):
+    """The rows' covariance; where a row is NaN (before it could be traded), over the days both rows have."""
+    if not np.isnan(x).any():
+        return np.atleast_2d(np.cov(x))
+    there = (~np.isnan(x)).astype(float)
+    y = np.nan_to_num(x - np.nanmean(x, axis=1, keepdims=True))
+    n = there @ there.T - 1
+    return np.where(n > 0, y @ y.T / np.where(n > 0, n, 1), 0.0)
+
+
+def corr_of(x):
+    c = cov_of(x)
+    sd = np.sqrt(np.diag(c))
+    return c / np.where(np.outer(sd, sd) > 0, np.outer(sd, sd), np.inf)
+
+
+def groups_of(corr, order, least):
+    """Greedy groups of rows correlated at `least` or more with their group's first, taken in `order`."""
+    groups = {}
+    for k in order:
+        head = next((h for h in groups if corr[k, h] >= least), None)
+        groups.setdefault(k if head is None else head, []).append(int(k))
+    return list(groups.values())
+
+
+def admit(s, extra, rel, say):
+    """(the candidates kept, the days, each one's values on them in the book's currency): steps 1 and 2. Those of every
+    currency are read, whatever the accounts hold, as the samples' build does: the days are every candidate's, and
+    which move together is asked of them all. Only one its accounts may hold gets a column (build)."""
+    sleeves = rel.candidate_sleeves()
+    cand, seen = [], set()
+    for r in (r for sleeve in sleeves for r in rel.candidates(sleeve)):
+        d, v, margin = rel.curve(r["run"])
+        key = (r["sleeve"], d.tobytes(), np.round(v / v[0], 9).tobytes())
+        if key in seen:                     # the same curve under another name
+            continue
+        if r["shorts"] and not any(p["may_short"] for k, p in extra["pools"].items() if k[0] == r["sleeve"]):
+            continue
+        late = d[0] > WINDOW_START + 7
+        if late and B.young_most(d[0], d[-1]) == 0.0:
+            continue
+        seen.add(key)
+        sim = rel.simulated.get(r["run"]) if late else None
+        cand.append(dict(r, days=d, vals=v, margin=margin, late=d[0] if late else None, sim=sim))
+    if not cand:
+        raise CoreError("this data has no strategy graded B or better that these accounts may hold")
+    n = len(cand)
+    lo = max(WINDOW_START, max(r["days"][0] for r in ([r for r in cand if r["late"] is None] or cand)))
+    hi = min(r["days"][-1] for r in cand)
+    if not lo < hi:
+        raise CoreError("the candidates share no days")
+    days = np.unique(np.concatenate([r["days"][(r["days"] >= lo) & (r["days"] <= hi)] for r in cand]))
+    fx = B.asof(days, rel.fx_days, rel.fx_vals) if s.ccy == "CAD" else None
+    v = np.array([B.asof(days, *rel.with_simulated(r["run"], r["sim"] is not None)) * (fx if r["sleeve"] == "USD" and fx is not None else 1)
+                  for r in cand])
+    # near-copies: by growth a year, best first, each kept unless it moves with one already kept in its currency
+    begins = [days[0] if r["late"] is None else max(days[0], r["sim"][0][0] if r["sim"] is not None else r["late"]) for r in cand]
+    years = np.array([(days[-1] - b).astype("timedelta64[D]").astype(float) / 365.25 for b in begins])
+    grew = np.array([x[-1] / first_value(x) for x in v]) ** (1 / years) - 1
+    corr = corr_of(np.diff(np.log(v), axis=1))
+    kept = []
+    for i in sorted(range(n), key=lambda i: -grew[i]):
+        if grew[i] > 0 and not any(cand[k]["sleeve"] == cand[i]["sleeve"] and corr[i, k] >= DUP_CORR for k in kept):
+            kept.append(i)
+    kept.sort()
+    say(f"{n} candidates, {len(kept)} after near-copies")
+    return [cand[i] for i in kept], days, v[kept]
+
+
+def spec_of(s, extra, builder, cand, col_run, days, v):
+    """The limits the fit keeps: the samples' own, and those on strategies with a short history."""
+    spec = B.Spec(builder, col_run, [0] * len(col_run), len(cand), extra["margin_share"], MAX_DD)
+    spec.run_mfac = np.array([np.maximum(1.0, np.nan_to_num(B.asof(days, r["days"], r["margin"]), nan=1.0)) for r in cand])
+    spec.mfac_days = days
+    young = []
+    for i, r in enumerate(cand):
+        most = None if r["late"] is None else B.young_most(r["late"], days[-1])
+        if most is not None:
+            # admitted by its own history's last day; the book's may be a few days sooner
+            young.append(i)
+            spec.hi[i] = most or B.YOUNG_YEARS[0][1]
+    if young:
+        spec.caps = [(young, B.YOUNG_TOGETHER)]
+    ret = v[:, 1:] / v[:, :-1] - 1
+    by = {}
+    for i, r in enumerate(cand):
+        by.setdefault(r["strategy"], []).append(i)
+    grown = np.array([x[-1] / first_value(x) for x in v])
+    together = groups_of(corr_of(ret), list(np.argsort(grown)[::-1]), RISK_GROUP_CORR)
+    spec.strategies, spec.strategy_max = list(by.values()), STRATEGY_MOST
+    spec.risk_groups, spec.risk_max, spec.run_cov = spec.strategies + together, RISK_MOST, cov_of(ret)
+    return spec
+
+
+def fit(s, units, days, pools, spec, rng, say):
+    """Step 3: (the weights of every column, whether they meet every limit)."""
+    n = len(spec.lo)
+    starts = [B.meet_tiers(s, x, pools, spec) for x in B.seeded_starts(s, pools, STARTS, rng)]
+    keep, w0, floors = np.ones(len(pools), bool), starts[0], False
+    while True:
+        wk, ok = B.optimize(s, units[keep], days, pools[keep], [w0], spec.subset(keep), say=say)
+        w = np.zeros(len(pools))
+        w[keep] = wk
+        if floors:
+            break
+        # those the first fit holds are the strategies: each keeps at least a trace, the others leave
+        held = np.flatnonzero(np.bincount(spec.run, weights=w, minlength=n) > HELD)
+        spec.lo[held] = np.maximum(spec.lo[held], FLOOR)
+        keep, floors = np.isin(spec.run, held), True
+        w0 = w[keep].copy()
+        for j in set(pools[keep].tolist()):
+            m, base = pools[keep] == j, s.pool_share[s.pool_keys[j]]
+            w0[m] = w0[m] * base / w0[m].sum() if w0[m].sum() > 0 else base / m.sum()
+        say(f"{len(held)} strategies chosen: fitting their weights")
+    pk = pools[keep]
+    more = [B.meet_tiers(s, x, pk, spec.subset(keep)) for x in B.seeded_starts(s, pk, STARTS - 1, rng)]
+    wk, ok = B.optimize(s, units[keep], days, pk, [w[keep]] + more, spec.subset(keep), say=say)
+    w = np.zeros(len(pools))
+    w[keep] = wk
+    return w, ok
+
+
+def build(s, extra, rel, builder, seed, say):
+    """(the holdings, whether they meet every limit) for the accounts of `s`, by `builder`: withdrawal or cagr_dd."""
+    cand, days, v = admit(s, extra, rel, say)
+    cols, col_run = [], []
+    for i, r in enumerate(cand):
+        for j, k in enumerate(s.pool_keys):
+            if k[0] == r["sleeve"] and (not r["shorts"] or extra["pools"][k]["may_short"]) and not (k[1] and r["margin_unknown"]):
+                cols.append((r["run"], j))
+                col_run.append(i)
+    for j, k in enumerate(s.pool_keys):
+        if not any(c[1] == j for c in cols):
+            raise CoreError(f"no strategy graded B or better may be held in the {pool_label(k, s.ccy)} accounts")
+    pools = np.array([j for _, j in cols])
+    spec = spec_of(s, extra, builder, cand, col_run, days, v)
+    w, ok = fit(s, B.rebased(v[col_run]), days, pools, spec, np.random.default_rng(seed), say)
+    return [{"run": rid, "sleeve": s.pool_keys[j][0], "lever": s.pool_keys[j][1], "weight": float(x)}
+            for (rid, j), x in zip(cols, w) if x > HELD], bool(ok)

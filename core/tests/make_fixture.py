@@ -31,10 +31,21 @@ RUNS = [(101, "CAD", "Canadian index fund, held", 0.00030, 0.009, False, 0),
         (201, "USD", "US index fund, held", 0.00036, 0.010, False, 0),
         (202, "USD", "US trend following", 0.00030, 0.007, False, 0),
         (203, "USD", "US low volatility", 0.00028, 0.006, False, 60),
-        (204, "USD", "US long/short momentum", 0.00022, 0.008, True, 0)]
+        (204, "USD", "US long/short momentum", 0.00022, 0.008, True, 0),
+        # added at the end, so the draws of those above stay as they were: enough to build a portfolio from (pick.py)
+        (105, "CAD", "Canadian dividend growers", 0.00032, 0.007, False, 0),
+        (106, "CAD", "Canadian sector rotation", 0.00035, 0.009, False, 0),
+        (107, "CAD", "Canadian index fund, held", 0.00031, 0.009, False, 0),
+        (205, "USD", "US quality", 0.00034, 0.007, False, 0),
+        (206, "USD", "US value", 0.00031, 0.008, False, 0),
+        (207, "USD", "US leveraged trend", 0.00038, 0.010, False, 90)]
+VARIATION_OF = {107: 101}             # a variation: another strategy's rule with something changed, under its name
+NO_CANDIDATE = {204}                  # graded below B; every other run is one a portfolio may be built from
+SIMULATED = {207: 90}                 # the days before its own that were rebuilt
 # how each trades: (sold in a year over its equity, the median days held, the share of days it held something)
 TRADES = {101: (0.0, None, 1.0), 102: (4.0, 60.0, 0.9), 103: (1.0, 380.0, 1.0), 104: (6.0, 25.0, 1.0),
-          201: (0.0, None, 1.0), 202: (3.0, 90.0, 0.7), 203: (0.8, 400.0, 1.0), 204: (8.0, 20.0, 1.0)}
+          105: (0.5, 500.0, 1.0), 106: (2.0, 120.0, 1.0), 107: (0.0, None, 1.0), 205: (0.6, 450.0, 1.0),
+          206: (0.9, 380.0, 1.0), 207: (5.0, 40.0, 0.8), 201: (0.0, None, 1.0), 202: (3.0, 90.0, 0.7), 203: (0.8, 400.0, 1.0), 204: (8.0, 20.0, 1.0)}
 FIRST, LAST = "2010-01-04", "2025-12-31"
 
 # the books the tests evaluate; BOOK is a Canadian household with a margin account, US a household in the US
@@ -89,10 +100,10 @@ def data_parts():
         d = days[skip:]
         eq = 100000 * np.cumprod(1 + r[skip:])
         gross = np.full(len(d), 1.6 if shorts else 1.0)
-        rows.append(dict(run_id=rid, strategy_id=rid, variation_id=rid, sleeve=sleeve, name=name,
+        rows.append(dict(run_id=rid, strategy_id=VARIATION_OF.get(rid, rid), variation_id=rid, sleeve=sleeve, name=name,
                          source="synthetic: core/tests/make_fixture.py", rules="# synthetic", published=None,
-                         evidence_from=None, is_anchor=True, finished_at="2026-10-05T00:00:00+00:00",
-                         grade="C", evidence_status="inconclusive", fidelity="B", oos_years=0.0, shorts=shorts,
+                         evidence_from=None, is_anchor=rid not in VARIATION_OF, finished_at="2026-10-05T00:00:00+00:00",
+                         grade="C" if rid in NO_CANDIDATE else "B", evidence_status="inconclusive", fidelity="B", oos_years=0.0, shorts=shorts,
                          turnover=TRADES[rid][0], holding_days=TRADES[rid][1], time_in_market=TRADES[rid][2],
                          crypto=False, first_day=str(d[0]), last_day=str(d[-1]),
                          cagr=float((eq[-1] / eq[0]) ** (365.25 / (d[-1] - d[0]).astype(int)) - 1)))
@@ -111,7 +122,7 @@ def data_parts():
             mr["prime"].append(float(prime)); mr["rate"].append(float(prime + 1))
     parts = {
         "runs.parquet": parquet_bytes(pa.Table.from_pylist(rows)),
-        "equity/0000101-0000204.parquet": parquet_bytes(pa.table({
+        "equity/0000101-0000207.parquet": parquet_bytes(pa.table({
             "run_id": pa.array(eq_rows["run_id"], pa.int32()), "day": pa.array(eq_rows["day"], pa.date32()),
             "equity": pa.array(eq_rows["equity"], pa.float64()), "gross": pa.array(eq_rows["gross"], pa.float64()),
             "margin": pa.array(eq_rows["margin"], pa.float64())})),
@@ -120,6 +131,24 @@ def data_parts():
         "margin_rate.parquet": parquet_bytes(pa.table({"month": pa.array(mr["month"], pa.date32()), "sleeve": mr["sleeve"],
                                                        "prime": mr["prime"], "rate": mr["rate"]})),
     }
+    # what a portfolio is built from, by currency, in name order as the builder has it; and the simulated years
+    order = [r[0] for r in sorted(RUNS, key=lambda r: (r[2], r[0])) if r[0] not in NO_CANDIDATE]
+    at = {rid: [i for i, x in enumerate(eq_rows["run_id"]) if x == rid] for rid in order}
+    for sleeve in ("CAD", "USD"):
+        rows_of = [i for rid in order for i in at[rid] if (rid < 200) == (sleeve == "CAD")]
+        take = lambda k: [eq_rows[k][i] for i in rows_of]  # noqa: E731, B023
+        parts[f"candidates/{sleeve}.parquet"] = parquet_bytes(pa.table({
+            "run_id": pa.array(take("run_id"), pa.int32()), "day": pa.array(take("day"), pa.date32()),
+            "equity": pa.array(take("equity"), pa.float64()), "margin": pa.array(take("margin"), pa.float64()),
+            "margin_unknown": pa.array([False] * len(rows_of))}))
+    sim = {"run_id": [], "day": [], "equity": []}
+    for rid, n in SIMULATED.items():
+        first = eq_rows["equity"][at[rid][0]]
+        back = np.cumprod(1 + rng.normal(0.0003, 0.01, n))
+        sim["run_id"] += [rid] * n; sim["day"] += [x.astype(object) for x in days[:n]]
+        sim["equity"] += (first * back / back[-1]).tolist()
+    parts["simulated.parquet"] = parquet_bytes(pa.table({
+        "run_id": pa.array(sim["run_id"], pa.int32()), "day": pa.array(sim["day"], pa.date32()), "equity": pa.array(sim["equity"], pa.float64())}))
     manifest = {"format": 1, "release_id": 1, "as_of": LAST, "rating_method": "fixture", "made_at": "2026-10-05 00:00:00",
                 "base_release": None, "runs": len(RUNS),
                 "parts": [{"part": k, "sha256": hashlib.sha256(v).hexdigest(), "bytes": len(v)} for k, v in parts.items()]}
@@ -139,6 +168,7 @@ def expected(manifest, parts):
         got = s.optimize(BOOK, builder, [101, 102, 103, 104, 201, 202, 203], starts=2, max_dd=0.35)
         out["optimize"][builder] = {"feasible": got["feasible"], "holdings": got["holdings"],
                                     "withdrawal": got["evaluation"].get("withdrawal"), "cagr": got["evaluation"].get("cagr")}
+    out["build"] = {"book": s.build(BOOK, "withdrawal"), "us_book": s.build(US_BOOK, "cagr_dd")}
     keep = ("withdrawal", "withdrawal_flat", "cagr", "sortino", "max_drawdown", "final")
     out["self_check"] = [{"name": "a Canadian household with a margin account", "book": BOOK,
                           "expect": {k: out["book"][k] for k in keep}},

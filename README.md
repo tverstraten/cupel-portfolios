@@ -15,10 +15,12 @@ Built on [Tauri 2](https://tauri.app) + React, with the calculations running in 
 3. **Sign in.** Press **Sign in**. Your browser opens on Cupel's site: sign in or create a free account there, check that the page shows the same code as the app, and press **Sign the app in**. The app then downloads the list of strategies.
 4. **Add your accounts.** On **Portfolio**, press **Add an account** for each one, then choose its type (an IRA or 401(k), a Roth, a brokerage account; an RRSP, a TFSA, a margin account) and enter its balance. In Canada, also enter how much of it is in US dollars: US strategies are held with that money.
 5. **Check the tax rates.** They start at common ones. Put in your own.
-6. **Pick strategies.** Search the list at the bottom and press **Add**. Each starts at 10% of that money. Change the percentages under **What it holds**; whatever you leave over stays in cash.
+6. **Build it.** Choose income or growth and press **Build my portfolio**. The app picks the strategies and how much goes in each, the way Cupel builds the sample portfolios on its site. Or pick them yourself: search the list at the bottom and press **Add**. Each starts at 10% of that money. Change the percentages under **What it holds**; whatever you leave over stays in cash.
 7. **See the results.** Go to **Results** and press **Work it out**. You get the yearly withdrawal, the growth and the worst fall, before and after tax. The first time you use a strategy, the app downloads its price history.
 
-Your portfolio is kept on your computer. **Save to a file** makes a copy you can open again.
+Rest the pointer on any button, heading, column or figure and the app explains it in plain words.
+
+Your portfolio is kept on your computer. **Save to a file** makes a copy, where you choose, that you can open again.
 
 **Just looking?** You can try it without an account. [Download this repository](https://github.com/tverstraten/cupel-portfolios/archive/refs/heads/master.zip), unzip it, press **Open data folder** in the app and choose the `sample` folder. Its strategies are made up.
 
@@ -122,13 +124,17 @@ It leaves out tax brackets, state tax and the 3.8% net investment income tax (ad
 
 The optimizer searches on figures before tax.
 
+### Having it built
+
+**Build my portfolio** chooses the strategies as well as the weights, with the method that makes the sample portfolios on Cupel's site (`core/cupel_core/pick.py`). It starts from every backtest graded B or better, variations included, leaves out crypto, near-copies and what your accounts may not hold, and fits the mix with the largest yearly withdrawal, or the most growth with a worst fall of 25%. No strategy gets more than 20% of what the portfolio holds, and none, nor any group that moves together, carries more than 25% of its risk. It works on data chosen with hindsight, so expect less than it shows.
+
 ### Finding the right weights
 
-Once you have picked your strategies, the allocation problem remains: what percentage of each pool should go in each strategy? Tweaking weights by hand and re-evaluating is tedious and biased toward what looks good historically in isolation. The optional Optimize screen solves this systematically — it searches the weight space to find the allocation that actually maximises whichever outcome you care about (withdrawal rate, Sortino, CAGR within a drawdown cap, or equal weights as a neutral baseline). The search runs locally in the Python core; results come back as a revised book you can review and save.
+If you pick your strategies yourself, the allocation problem remains: what percentage of each pool should go in each strategy? Tweaking weights by hand and re-evaluating is tedious and biased toward what looks good historically in isolation. The Optimize screen solves this systematically — it searches the weight space to find the allocation that actually maximises whichever outcome you care about (withdrawal rate, Sortino, CAGR within a drawdown cap, or equal weights as a neutral baseline). The search runs locally in the Python core; results come back as a revised book you can review and save.
 
 ### Privacy
 
-The app runs entirely on your machine. Python runs in a WebAssembly sandbox (Pyodide). The only outbound calls are to the cupel API to fetch data (if you sign in with a cupel account) and to cupel's sign-in page. **Your balances, account types, weights, tax rates and results are never sent anywhere.** The app downloads the price history of the strategies you hold when you first calculate with them, in files of about 100 strategies each, so cupel can see which files were asked for, but not which strategies in them you hold.
+The app runs entirely on your machine. Python runs in a WebAssembly sandbox (Pyodide). The only outbound calls are to the cupel API to fetch data (if you sign in with a cupel account) and to cupel's sign-in page. **Your balances, account types, weights, tax rates and results are never sent anywhere.** The app downloads the price history of the strategies you hold when you first calculate with them, in files of about 100 strategies each, so cupel can see which files were asked for, but not which strategies in them you hold. The first time you have a portfolio built, it downloads the same files whoever you are.
 
 You can run the app with no network connection at all by supplying a local data folder instead of signing in.
 
@@ -162,11 +168,11 @@ The Portfolio screen is your book editor. Everything you enter here is stored in
 
 **Accounts and pools.** Add one entry per account (e.g. "Roth IRA at Fidelity" and "401(k)", or "RRSP at TD" and "TFSA at Questrade"). Choose your country first if you are not signed in (a signed-in account uses its own), then give each account a type from the table under [Account-type rules](#account-type-rules); the type determines which rules apply.
 
-**The strategy catalogue.** The list at the bottom of the screen has the strategies in the data release, the first 200 that match your search — each strategy is a set of holdings (equities, ETFs, or synthetics) with a defined rebalancing rule and a full historical run. Pick any strategy and assign it to an account pool at a weight (e.g., 30% of the money in your IRAs in this strategy).
+**The strategy catalogue.** The list at the bottom of the screen has the strategies in the data release, one row each, the first 200 that match your search — each strategy is a set of holdings (equities, ETFs, or synthetics) with a defined rebalancing rule and a full historical run. Pick any strategy and assign it to an account pool at a weight (e.g., 30% of the money in your IRAs in this strategy).
 
 **Weights.** Within each account you assign percentage weights to strategies. Weights that come to less than 100% of a pool leave the rest in cash; more than 100% is borrowing, which only a margin account may do. The pool balance is set on the account; the Python core allocates the balance across strategies by weight before evaluating the combined result.
 
-**Save and load.** The buttons at the top are **Save to a file** and **Open a file**. Books are plain JSON files (`*.cupel-book.json`) you can version-control or share.
+**Save and load.** The buttons at the top are **Save to a file**, which asks where, and **Open a file**. Books are plain JSON files (`*.cupel-book.json`) you can version-control or share.
 
 ---
 
@@ -198,9 +204,9 @@ Press **Work it out** to send your portfolio configuration to the Python core. T
 
 ---
 
-### Optimize screen *(optional — build flag `VITE_CUPEL_OPTIMIZER=on`)*
+### Optimize screen
 
-Once you have picked your strategies, the question becomes: how much of each pool should go in each one? Adjusting weights by hand and re-evaluating is slow and tends to converge on what looked good in isolation rather than what actually works in combination. The Optimize screen automates this search.
+To have the strategies chosen too, use **Build my portfolio** on the Portfolio screen. Once you have picked your own strategies, the question becomes: how much of each pool should go in each one? Adjusting weights by hand and re-evaluating is slow and tends to converge on what looked good in isolation rather than what actually works in combination. The Optimize screen automates this search.
 
 It finds the holding weights that best achieve one goal, subject to the constraint that all weights remain non-negative and sum to 100% within each pool.
 
@@ -215,13 +221,7 @@ It finds the holding weights that best achieve one goal, subject to the constrai
 
 The search runs entirely on your machine in the Python core. For a book with many strategies across multiple pools it can take a few minutes. When it finishes, the results are written back into the Portfolio screen as revised weights; you can inspect, adjust, and save the book.
 
-The build flag means the screen is off by default. Enable it:
-
-```sh
-VITE_CUPEL_OPTIMIZER=on npm run dev
-# or, for the exe:
-VITE_CUPEL_OPTIMIZER=on npm run build:exe
-```
+A build made with `VITE_CUPEL_OPTIMIZER=off` has neither this screen nor **Build my portfolio**.
 
 ---
 
@@ -323,7 +323,7 @@ Tauri automatically picks up `src-tauri/tauri.macos.conf.json` on macOS, which s
      reference.json          (optional; enables self-check)
    ```
 
-   The `sample/` folder in this repository is a minimal example (8 strategy runs, data as of 2025-12-31).
+   The `sample/` folder in this repository is a minimal example (14 strategy runs, data as of 2025-12-31).
 
 2. Start the app. On the sign-in screen, click **Open data folder** and select the folder.
 
@@ -344,6 +344,8 @@ The release folder can be re-opened at any time from the **Data** screen. Each l
 | `parts` | array | Each part: `{ part, sha256, bytes }` |
 
 The daily values are in parts named `equity/<first run>-<last run>.parquet`. Signed in, the app fetches one only when a strategy in it is held. For the after-tax figures, `runs.parquet` gives each run's `turnover` (sold in a year over its average equity), `holding_days` (the median) and `time_in_market` (a share of days); without them those figures are left out.
+
+`candidates/<currency>.parquet` holds the runs a portfolio may be built from, with their daily values, and `simulated.parquet` the years before a leveraged or inverse fund existed, rebuilt from its index. Both are optional: without the first, **Build my portfolio** says the data is too old.
 
 The schema is validated by `release-schema.json` (JSON Schema 2020-12).
 
@@ -371,7 +373,7 @@ npm run test:e2e
 npm run test:smoke
 ```
 
-The E2E suite covers: sign-in, data fetch, portfolio entry, results, optimizer (flag-gated build), persistence across restarts, damaged-release recovery, and opening a local data folder without signing in.
+The E2E suite covers: sign-in, data fetch, portfolio entry, results, building a portfolio, the optimizer, the flyovers, persistence across restarts, damaged-release recovery, and opening a local data folder without signing in.
 
 ---
 
@@ -430,7 +432,7 @@ The API routes the app calls are documented in [`openapi.yaml`](openapi.yaml). T
 
 | Variable | Value | Effect |
 |----------|-------|--------|
-| `VITE_CUPEL_OPTIMIZER` | `on` | Enables the Optimize screen |
+| `VITE_CUPEL_OPTIMIZER` | `off` | Leaves out **Build my portfolio** and the Optimize screen |
 | `VITE_CUPEL_REFERRAL` | `on` | Enables the referral/adviser screen (not yet in use) |
 | `VITE_CUPEL_BROWSER` | `off` | Disables auto-opening the sign-in URL (used by the test exe) |
 

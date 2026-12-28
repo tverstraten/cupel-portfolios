@@ -49,6 +49,7 @@ CALLS = {
     "tax_defaults": lambda a: tax_defaults(a["country"]),
     "builders": lambda a: BUILDERS,
     "pools": lambda a: _session.pools(a["book"]),
+    "build": lambda a: _session.build(a["book"], a["builder"], say=_say),
     "evaluate": lambda a: _session.evaluate(a["book"], detail=a.get("detail", True)),
     "optimize": lambda a: _session.optimize(a["book"], a["builder"], a["runs"], starts=a.get("starts", 3),
                                             max_dd=a.get("max_dd"), say=_say),

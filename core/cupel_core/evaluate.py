@@ -25,7 +25,8 @@ def book_arrays(s, rel, holdings, window=None):
     The first day is the first on which every pool that holds something has a holding that could be traded: no
     holding is left out, and the days are not cut short, for a later tradable-from date (the first day of its
     backtest). Such a holding's units are NaN before that date: it is held from then, and until then the holdings
-    of its pool that could be traded hold the pool's whole exposure (book.Rebalanced)."""
+    of its pool that could be traded hold the pool's whole exposure (book.Rebalanced). A run with simulated years
+    (release.py) has them before its tradable-from date."""
     if not holdings:
         raise CoreError("the book holds nothing")
     curves = []
@@ -38,40 +39,42 @@ def book_arrays(s, rel, holdings, window=None):
             raise CoreError(f"run {h['run']} is not in this release (as of {rel.as_of})")
         if run["sleeve"] != h["sleeve"]:
             raise CoreError(f"run {h['run']} is a {run['sleeve']} run: it cannot be held in {h['sleeve']} money")
-        curves.append(rel.curve(h["run"]))
+        curves.append(rel.with_simulated(h["run"]) + (rel.curve(h["run"])[0], rel.curve(h["run"])[2]))
     first = {}
-    for h, (d, _, _) in zip(holdings, curves):
+    for h, (d, _, _, _) in zip(holdings, curves):
         key = (h["sleeve"], bool(h["lever"]))
         first[key] = min(first.get(key, d[0]), d[0])
     lo = max(first.values())
-    hi = min(d[-1] for d, _, _ in curves)
+    hi = min(d[-1] for d, _, _, _ in curves)
     if window:
         lo = max(lo, np.datetime64(window[0])) if window[0] else lo
         hi = min(hi, np.datetime64(window[1])) if window[1] else hi
     if not lo < hi:
         raise CoreError("the holdings share no days: no window covers them all")
-    days = np.unique(np.concatenate([d[(d >= lo) & (d <= hi)] for d, _, _ in curves]))
+    days = np.unique(np.concatenate([d[(d >= lo) & (d <= hi)] for d, _, _, _ in curves]))
     if len(days) < 3:
         raise CoreError("the holdings share fewer than three days")
     fx_on = B.asof(days, rel.fx_days, rel.fx_vals) if s.ccy == "CAD" else None
     units, mfac = [], []
-    for h, (d, v, m) in zip(holdings, curves):
+    for h, (d, v, own, m) in zip(holdings, curves):
         u = B.asof(days, d, v) * (fx_on if (h["sleeve"] == "USD" and fx_on is not None) else 1)
         if np.isnan(u[days >= d[0]]).any() or not (days >= d[0]).any():
             raise CoreError(f"run {h['run']} has no value on some of the book's days (a missing exchange rate?)")
         units.append(u)
-        mfac.append(np.maximum(1.0, np.nan_to_num(B.asof(days, d, m), nan=1.0)))
+        mfac.append(np.maximum(1.0, np.nan_to_num(B.asof(days, own, m), nan=1.0)))
     pools = np.array([s.pool_keys.index((h["sleeve"], bool(h["lever"]))) for h in holdings])
     return days, B.rebased(np.array(units)), pools, np.array(mfac)
 
 
 def joins_of(rel, holdings, days):
-    """The holdings that could not be traded on the book's first day: [{run, name, tradable_from}], once a run."""
+    """The holdings that could not be traded on the book's first day: [{run, name, tradable_from, simulated_from}], once a
+    run (simulated_from: the day its simulated years begin, or None)."""
     out = {}
     for h in holdings:
         d = rel.curve(h["run"])[0]
         if d[0] > days[0]:
-            out[h["run"]] = {"run": h["run"], "name": rel.runs[h["run"]]["name"], "tradable_from": str(d[0])}
+            out[h["run"]] = {"run": h["run"], "name": rel.runs[h["run"]]["name"], "tradable_from": str(d[0]),
+                             "simulated_from": str(max(days[0], rel.simulated[h["run"]][0][0])) if h["run"] in rel.simulated else None}
     return sorted(out.values(), key=lambda j: (j["tradable_from"], j["run"]))
 
 

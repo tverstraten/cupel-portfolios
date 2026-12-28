@@ -8,7 +8,7 @@ import { test } from "node:test";
 import { STRINGS, formats, systemLanguage, translator } from "../src/lib/strings.js";
 import { APP } from "./helpers.mjs";
 
-const SCREENS = ["App.jsx", "Charts.jsx"].map((f) => [f, fs.readFileSync(path.join(APP, "src", f), "utf8")]);
+const SCREENS = ["App.jsx", "Charts.jsx", "Flyover.jsx"].map((f) => [f, fs.readFileSync(path.join(APP, "src", f), "utf8")]);
 const vars = (s) => [...s.matchAll(/\{(\w+)\}/g)].map((m) => m[1]).sort();
 
 test("every string has a French translation, with the same values to fill", () => {

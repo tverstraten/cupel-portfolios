@@ -154,6 +154,32 @@
       "required": ["run_id", "day", "equity", "margin"]
     },
 
+    "CandidatesParquet": {
+      "title": "candidates/<currency>.parquet",
+      "description": "The runs a portfolio may be built from in one currency (graded B or better, no crypto), in the builder's order, each run's rows together in day order. Optional: without it the app cannot build a portfolio.\n\nFile name: candidates/CAD.parquet, candidates/USD.parquet",
+      "type": "object",
+      "properties": {
+        "run_id": { "type": "integer", "description": "Run identifier; the run is also in runs.parquet." },
+        "day": { "type": "string", "format": "date", "description": "Trading day (date32 in Parquet)." },
+        "equity": { "type": "number", "description": "The run's value on this day (float64), as in its equity file." },
+        "margin": { "type": ["number", "null"], "description": "As in its equity file." },
+        "margin_unknown": { "type": "boolean", "description": "The run may borrow and its margin was not recorded: no margin account may hold it." }
+      },
+      "required": ["run_id", "day", "equity", "margin", "margin_unknown"]
+    },
+
+    "SimulatedParquet": {
+      "title": "simulated.parquet",
+      "description": "The years before a run's own first day, for runs that trade a leveraged or inverse fund, simulated on the fund rebuilt from its index. They join the run's first value. Optional.\n\nFile name: simulated.parquet",
+      "type": "object",
+      "properties": {
+        "run_id": { "type": "integer", "description": "Run identifier." },
+        "day": { "type": "string", "format": "date", "description": "Trading day (date32 in Parquet)." },
+        "equity": { "type": "number", "description": "The simulated value on this day (float64)." }
+      },
+      "required": ["run_id", "day", "equity"]
+    },
+
     "FxParquet": {
       "title": "fx.parquet",
       "description": "Daily CAD/USD exchange rates. Required for Canadian books that hold USD strategies.\n\nFile name: fx.parquet",

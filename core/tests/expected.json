@@ -180,6 +180,7 @@
    {
     "name": "Canadian bonds and gold, risk parity",
     "run": 103,
+    "simulated_from": null,
     "tradable_from": "2010-02-15"
    }
   ],
@@ -583,37 +584,147 @@
   "worst_fall_from": "2017-06-16",
   "worst_fall_to": "2018-08-14"
  },
+ "build": {
+  "book": {
+   "builder": "withdrawal",
+   "feasible": true,
+   "holdings": [
+    {
+     "lever": false,
+     "run": 103,
+     "sleeve": "CAD",
+     "weight": 0.21467625552979205
+    },
+    {
+     "lever": false,
+     "run": 101,
+     "sleeve": "CAD",
+     "weight": 0.06109401925656754
+    },
+    {
+     "lever": true,
+     "run": 101,
+     "sleeve": "CAD",
+     "weight": 0.058555965551971026
+    },
+    {
+     "lever": false,
+     "run": 107,
+     "sleeve": "CAD",
+     "weight": 0.029131346196038185
+    },
+    {
+     "lever": true,
+     "run": 107,
+     "sleeve": "CAD",
+     "weight": 0.07663536449738757
+    },
+    {
+     "lever": false,
+     "run": 102,
+     "sleeve": "CAD",
+     "weight": 0.17159819098363147
+    },
+    {
+     "lever": true,
+     "run": 102,
+     "sleeve": "CAD",
+     "weight": 0.031354950337296926
+    },
+    {
+     "lever": false,
+     "run": 106,
+     "sleeve": "CAD",
+     "weight": 0.1269484638960397
+    },
+    {
+     "lever": true,
+     "run": 106,
+     "sleeve": "CAD",
+     "weight": 0.09846823160592467
+    },
+    {
+     "lever": false,
+     "run": 201,
+     "sleeve": "USD",
+     "weight": 0.06458360008022548
+    },
+    {
+     "lever": false,
+     "run": 206,
+     "sleeve": "USD",
+     "weight": 0.19403708957494703
+    }
+   ]
+  },
+  "us_book": {
+   "builder": "cagr_dd",
+   "feasible": true,
+   "holdings": [
+    {
+     "lever": false,
+     "run": 201,
+     "sleeve": "USD",
+     "weight": 0.20000000000018378
+    },
+    {
+     "lever": false,
+     "run": 207,
+     "sleeve": "USD",
+     "weight": 0.20000000000004392
+    },
+    {
+     "lever": false,
+     "run": 203,
+     "sleeve": "USD",
+     "weight": 0.19999999999964818
+    },
+    {
+     "lever": false,
+     "run": 205,
+     "sleeve": "USD",
+     "weight": 0.20000000000003146
+    },
+    {
+     "lever": false,
+     "run": 206,
+     "sleeve": "USD",
+     "weight": 0.20000000000019505
+    }
+   ]
+  }
+ },
  "optimize": {
   "cagr_dd": {
-   "cagr": 0.19891473631022838,
+   "cagr": 0.19891473630862255,
    "feasible": true,
    "holdings": [
     {
      "lever": true,
      "run": 101,
      "sleeve": "CAD",
-     "weight": 0.10510340338051938
+     "weight": 0.10510341371652546
     },
     {
      "lever": false,
      "run": 102,
      "sleeve": "CAD",
-     "weight": 0.6034482758444396
+     "weight": 0.603448275862065
     },
     {
      "lever": true,
      "run": 102,
      "sleeve": "CAD",
-     "weight": 0.1696666618667391
+     "weight": 0.16966665304915263
     },
     {
      "lever": false,
      "run": 201,
      "sleeve": "USD",
-     "weight": 0.25862068965517243
+     "weight": 0.2586206896551711
     }
    ],
-   "withdrawal": 0.0933417972366468
+   "withdrawal": 0.09334179806090448
   },
   "equal": {
    "cagr": 0.13401278231646607,
@@ -683,96 +794,96 @@
    "withdrawal": 0.08490668236459677
   },
   "sortino": {
-   "cagr": 0.13125080487072305,
+   "cagr": 0.13125080487073792,
    "feasible": true,
    "holdings": [
     {
      "lever": false,
      "run": 101,
      "sleeve": "CAD",
-     "weight": 0.15268186921784027
+     "weight": 0.15268186921781302
     },
     {
      "lever": false,
      "run": 102,
      "sleeve": "CAD",
-     "weight": 0.1490422687131897
+     "weight": 0.149042268713231
     },
     {
      "lever": true,
      "run": 102,
      "sleeve": "CAD",
-     "weight": 0.022108827855564832
+     "weight": 0.02210882785566169
     },
     {
      "lever": false,
      "run": 103,
      "sleeve": "CAD",
-     "weight": 0.3017241379310325
+     "weight": 0.30172413793103753
     },
     {
      "lever": true,
      "run": 104,
      "sleeve": "CAD",
-     "weight": 0.11582220662719393
+     "weight": 0.11582220662709658
     },
     {
      "lever": false,
      "run": 201,
      "sleeve": "USD",
-     "weight": 0.14627631900492774
+     "weight": 0.14627631900495983
     },
     {
      "lever": false,
      "run": 203,
      "sleeve": "USD",
-     "weight": 0.11234437065024294
+     "weight": 0.11234437065021911
     }
    ],
-   "withdrawal": 0.08500691811063353
+   "withdrawal": 0.0850069181106425
   },
   "withdrawal": {
-   "cagr": 0.1855338463326941,
+   "cagr": 0.185533846332691,
    "feasible": true,
    "holdings": [
     {
      "lever": false,
      "run": 101,
      "sleeve": "CAD",
-     "weight": 0.25767251928603463
+     "weight": 0.25767251928636625
     },
     {
      "lever": true,
      "run": 101,
      "sleeve": "CAD",
-     "weight": 0.12815562072505668
+     "weight": 0.12815562072490963
     },
     {
      "lever": false,
      "run": 102,
      "sleeve": "CAD",
-     "weight": 0.3457757565760352
+     "weight": 0.34577575657570375
     },
     {
      "lever": true,
      "run": 102,
      "sleeve": "CAD",
-     "weight": 0.06731284437161152
+     "weight": 0.06731284437173686
     },
     {
      "lever": true,
      "run": 103,
      "sleeve": "CAD",
-     "weight": 0.11124864111717321
+     "weight": 0.1112486411171217
     },
     {
      "lever": false,
      "run": 201,
      "sleeve": "USD",
-     "weight": 0.2586206896551724
+     "weight": 0.2586206896551723
     }
    ],
-   "withdrawal": 0.10668626387937685
+   "withdrawal": 0.10668626387938195
   }
  },
  "pools": {
@@ -1059,6 +1170,7 @@
    {
     "name": "US low volatility",
     "run": 203,
+    "simulated_from": null,
     "tradable_from": "2010-03-29"
    }
   ],

@@ -1,10 +1,11 @@
 // What a build of the app has switched on (OPPORTUNITY-PLAN-APPS.md B5, B6).
 //
-// The optimizer and "work with an adviser" are built and switched OFF in a release build, until counsel has
-// answered for them (OPPORTUNITY.md, "The advice question"; TODO.md 11, 33). A release build is `vite build` with no
-// flag set: there the two constants below are the literal `false`, the bundler drops the screens behind them, and
-// app/tests/policy.test.mjs checks the built files hold neither. A development or test build sets the flag.
-export const OPTIMIZER = import.meta.env.VITE_CUPEL_OPTIMIZER === "on";
+// The optimizer (Build it for me, and the Optimize screen) is on in every build (Todd, 2026-12-28: "it needs a button to
+// do the auto calculation/portfolio selection"); VITE_CUPEL_OPTIMIZER=off leaves it out. "Work with an adviser" is
+// switched OFF in a release build until counsel has answered for it (OPPORTUNITY.md, "The advice question"). A release
+// build is `vite build` with no flag set: a constant that is the literal `false` there has the bundler drop the screens
+// behind it, which app/tests/policy.test.mjs checks.
+export const OPTIMIZER = import.meta.env.VITE_CUPEL_OPTIMIZER !== "off";
 export const REFERRAL = import.meta.env.VITE_CUPEL_REFERRAL === "on";
 
 // cupel's API: the only place the app ever asks anything of (src/lib/api.js). Fixed when the app is built.

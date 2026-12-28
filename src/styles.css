@@ -39,4 +39,10 @@ td input[type="number"] { width: 110px; }
 pre { background: #f4f8f8; border: 1px solid var(--border); border-radius: 8px; padding: 10px; font-size: 12px; overflow: auto; }
 footer { margin-top: 18px; font-size: 12px; color: var(--muted); }
 
+th[data-tip], h2[data-tip], h3[data-tip] { cursor: help; }
+th[data-tip] { text-decoration: underline dotted; text-underline-offset: 3px; }
+.tipped { display: inline-block; } .tipped button:disabled { pointer-events: none; }
+.flyover { position: fixed; z-index: 100; max-width: min(360px, calc(100vw - 16px)); box-sizing: border-box; padding: 9px 12px; border-radius: 8px;
+           background: var(--strong); color: #fff; font-size: 13px; line-height: 1.45; box-shadow: 0 6px 20px rgba(0, 0, 0, 0.25); pointer-events: none; }
+
 .code { font: 600 28px/1.2 ui-monospace, Consolas, monospace; letter-spacing: 4px; }

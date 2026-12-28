@@ -1,12 +1,13 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
-  "description": "What the app's one window may do: keep its own files in the app's data folder, ask cupel's API, and open cupel's sign-in page in the person's browser. Nothing else on the machine, and nowhere else on the network.",
+  "description": "What the app's one window may do: keep its own files in the app's data folder, save a file where the person chooses, ask cupel's API, and open cupel's sign-in page in the person's browser. Nothing else on the machine, and nowhere else on the network.",
   "windows": [
     "main"
   ],
   "permissions": [
     "core:default",
+    "dialog:allow-save",
     "fs:allow-appdata-read-recursive",
     "fs:allow-appdata-write-recursive",
     {

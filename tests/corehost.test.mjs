@@ -28,7 +28,7 @@ test("a release with a changed part is refused, and a good one is read", () => {
   const { manifest, parts } = fixture();
   const data = new Map([...parts].filter(([k]) => k.endsWith(".parquet")));
   const bad = new Map(data);
-  const eq = "equity/0000101-0000204.parquet";
+  const eq = "equity/0000101-0000207.parquet";
   const flipped = new Uint8Array(bad.get(eq));
   flipped[500] ^= 1;
   bad.set(eq, flipped);
@@ -45,10 +45,10 @@ test("a release with a changed part is refused, and a good one is read", () => {
   core.addParts(new Map([[eq, data.get(eq)]]));
   assert.ok(near(core.call("evaluate", { book: BOOK, detail: false }).cagr, EXPECTED.book.cagr));
   const opened = core.openRelease(manifest, data);
-  assert.equal(opened.runs, 8);
+  assert.equal(opened.runs, 14);
   assert.equal(opened.as_of, manifest.as_of);
   const cat = core.call("catalogue");
-  assert.equal(cat.length, 8);
+  assert.equal(cat.length, 14);
   assert.ok(cat.every((r) => typeof r.name === "string" && ["CAD", "USD"].includes(r.sleeve)));
 });
 

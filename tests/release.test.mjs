@@ -3,13 +3,13 @@
 // hand, and use with no network.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { ReleaseError, inHand, onDemand, partsOf, readParts, sha256Hex, update } from "../src/lib/release.js";
+import { ReleaseError, candidatesOf, inHand, onDemand, partsOf, readParts, sha256Hex, update } from "../src/lib/release.js";
 import { memoryStore } from "../src/lib/store.js";
 import { fakeApi, fixture } from "./helpers.mjs";
 
 // the parts fetched with the release: all but the strategies' days, which come when a strategy is held
 const N = fixture().manifest.parts.filter((p) => !onDemand(p.part)).length;
-const DAYS = "equity/0000101-0000204.parquet";
+const DAYS = "equity/0000101-0000207.parquet";
 
 test("the first download: every part but the strategies' days fetched, checked, and only then the release in hand", async () => {
   const store = memoryStore(), api = fakeApi(fixture()), seen = [];
@@ -184,4 +184,17 @@ test("the parts the app does not read are never fetched", async () => {
   const api = fakeApi(f);
   await update(store, api);
   assert.ok(!api.asked.some((a) => /edge|mechanism/.test(a)));
+});
+
+test("what a portfolio is built from is fetched the first time one is built, once, and is here with no network", async () => {
+  const store = memoryStore(), api = fakeApi(fixture());
+  const rel = await update(store, api);
+  const asked = () => api.asked.filter((a) => a.startsWith("part:candidates/"));
+  assert.deepEqual(asked(), []);
+  const parts = await candidatesOf(store, api, rel);
+  assert.deepEqual([...parts.keys()].sort(), ["candidates/CAD.parquet", "candidates/USD.parquet"]);
+  assert.equal(asked().length, 2);
+  api.offline = true;
+  assert.equal((await candidatesOf(store, api, rel)).size, 2);
+  assert.equal((await candidatesOf(store, api, rel, new Set(parts.keys()))).size, 0);      // the core has them already
 });

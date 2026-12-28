@@ -98,15 +98,16 @@ test("signing in, then the data arriving by itself and the self-check, in the re
   await fetched();
   await page.click(id("tab-data"));
   await page.waitForSelector(id("check-pass"), { timeout: 180000 });
-  assert.match(await page.textContent(id("data-state")), /release 1, 8 strategy runs/);
+  assert.match(await page.textContent(id("data-state")), /release 1, 14 strategy runs/);
   // its files are in its own data folder: the release, and who signed in
   const manifest = fixture().manifest;
-  for (const p of manifest.parts) assert.equal(fs.statSync(path.join(DATA, "releases", "1", p.part)).size, p.bytes);
+  const now = manifest.parts.filter((p) => !p.part.startsWith("candidates/"));      // those come when a portfolio is built
+  for (const p of now) assert.equal(fs.statSync(path.join(DATA, "releases", "1", p.part)).size, p.bytes);
   assert.deepEqual(JSON.parse(fs.readFileSync(path.join(DATA, "profile.json"), "utf8")), { email: "someone@example.com", country: "CA", region: "Quebec" });
   assert.deepEqual(JSON.parse(fs.readFileSync(path.join(DATA, "install.json"), "utf8")), { install_token: "install-token-1" });
   assert.deepEqual(JSON.parse(fs.readFileSync(path.join(DATA, "releases", "current.json"), "utf8")), { release_id: 1 });
   const rel = api.requests.filter((r) => r.path.startsWith("/api/v1/releases/"));
-  assert.equal(rel.length, 1 + manifest.parts.length);
+  assert.equal(rel.length, 1 + now.length);
   assert.ok(rel.every((r) => r.token), "a request for the release went without the app's token");
 });
 
@@ -126,6 +127,92 @@ test("a portfolio works out to the expected figures in the real program, and is 
   const kept = JSON.parse(fs.readFileSync(path.join(DATA, "books", "current.json"), "utf8"));
   assert.equal(kept.name, "Ours");
   assert.equal(kept.holdings.length, 7);
+});
+
+// Windows' own Save window of the program, answered as a person does: a name typed (or none: Cancel), and the button
+function answerSave(file) {
+  const ps = `
+    $ProgressPreference = 'SilentlyContinue'
+    Add-Type @'
+      using System; using System.Text; using System.Collections.Generic; using System.Runtime.InteropServices;
+      public static class W {
+        delegate bool Each(IntPtr h, IntPtr l);
+        [DllImport("user32.dll")] static extern bool EnumWindows(Each f, IntPtr l);
+        [DllImport("user32.dll")] static extern bool EnumChildWindows(IntPtr p, Each f, IntPtr l);
+        [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr h, out uint pid);
+        [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr h);
+        [DllImport("user32.dll")] static extern int GetDlgCtrlID(IntPtr h);
+        [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetClassName(IntPtr h, StringBuilder s, int n);
+        [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern IntPtr SendMessage(IntPtr h, uint m, IntPtr w, StringBuilder l);
+        [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern IntPtr SendMessage(IntPtr h, uint m, IntPtr w, string l);
+        [DllImport("user32.dll")] static extern bool PostMessage(IntPtr h, uint m, IntPtr w, IntPtr l);
+        static string Class(IntPtr h) { var s = new StringBuilder(64); GetClassName(h, s, 64); return s.ToString(); }
+        public static IntPtr Dialog(uint pid) {
+          IntPtr found = IntPtr.Zero;
+          EnumWindows((h, l) => { uint p; GetWindowThreadProcessId(h, out p); if (p == pid && IsWindowVisible(h) && Class(h) == "#32770") found = h; return true; }, IntPtr.Zero);
+          return found;
+        }
+        public static IntPtr Child(IntPtr d, string cls, int id) {
+          IntPtr found = IntPtr.Zero;
+          EnumChildWindows(d, (h, l) => { if (Class(h) == cls && GetDlgCtrlID(h) == id) { found = h; return false; } return true; }, IntPtr.Zero);
+          return found;
+        }
+        public static string Text(IntPtr h) { var s = new StringBuilder(1024); SendMessage(h, 0x000D, (IntPtr)1024, s); return s.ToString(); }
+        public static void Type(IntPtr h, string t) { SendMessage(h, 0x000C, IntPtr.Zero, t); }
+        public static void Press(IntPtr h) { PostMessage(h, 0x00F5, IntPtr.Zero, IntPtr.Zero); }
+      }
+'@
+    $edit = [IntPtr]::Zero
+    foreach ($i in 1..60) {
+      $d = [W]::Dialog(${child.pid})
+      if ($d -ne [IntPtr]::Zero) { $edit = [W]::Child($d, 'Edit', 1001); if ($edit -ne [IntPtr]::Zero -and [W]::Text($edit)) { break } }
+      Start-Sleep -Milliseconds 250
+    }
+    if ($edit -eq [IntPtr]::Zero) { throw 'no Save window appeared' }
+    Start-Sleep -Milliseconds 500
+    [W]::Text($edit)
+    if ($env:SAVE_AS) { [W]::Type($edit, $env:SAVE_AS) }
+    [W]::Press([W]::Child($d, 'Button', $(if ($env:SAVE_AS) { 1 } else { 2 })))
+    foreach ($i in 1..40) { if ([W]::Dialog(${child.pid}) -eq [IntPtr]::Zero) { exit 0 }; Start-Sleep -Milliseconds 250 }
+    throw 'the Save window did not close'`;
+  return execFileSync("powershell", ["-NoProfile", "-NonInteractive", "-EncodedCommand", Buffer.from(ps, "utf16le").toString("base64")],
+                      { encoding: "utf8", env: { ...process.env, SAVE_AS: file ?? "" }, timeout: 60000 }).trim();
+}
+
+test("Save to a file asks where in the system's own window, writes the portfolio there, and it opens again", { skip }, async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "cupel-save-")), file = path.join(dir, "kept here.cupel-book.json");
+  try {
+    await page.click(id("tab-book"));
+    // cancelled: nothing is written and nothing is claimed
+    await page.click(id("book-export"));
+    assert.match(answerSave(null), /^Ours/);                                     // the portfolio's own name is offered
+    await new Promise((r) => setTimeout(r, 1000));
+    assert.equal(await page.locator(id("notice")).count(), 0);
+    await page.click(id("book-export"));
+    answerSave(file);
+    await page.waitForSelector(id("notice"), { timeout: 15000 });
+    assert.equal(await page.textContent(id("notice")), `Saved: ${file}`);
+    const saved = JSON.parse(fs.readFileSync(file, "utf8"));
+    assert.equal(saved.kind, "cupel-book");
+    assert.equal(saved.book.name, "Ours");
+    assert.equal(saved.book.holdings.length, 7);
+    await page.fill(id("book-name"), "Other");
+    await page.setInputFiles(id("book-file"), file);
+    await page.waitForFunction((sel) => document.querySelector(sel).value === "Ours", id("book-name"));
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
+test("a portfolio is built in the real program, and what it held can be put back", { skip }, async () => {
+  await page.click(id("auto-build"));
+  await page.waitForSelector(id("auto-built"), { timeout: 400000 });
+  await page.waitForFunction((sel) => !document.querySelector(sel), id("stop"), { timeout: 240000 });
+  assert.ok(fs.existsSync(path.join(DATA, "releases", "1", "candidates", "CAD.parquet")));
+  await page.click(id("auto-results"));
+  assert.equal(await page.locator(id("no-breaks")).count(), 1);
+  assert.ok(Number(await page.getAttribute(id("fig-withdrawal"), "data-raw")) > 0.01);
+  await page.click(id("tab-book"));
+  await page.click(id("auto-undo"));
+  await page.waitForFunction((sel) => document.querySelectorAll(sel).length === 7, `${id("holdings")} tbody tr`);
 });
 
 test("the optimizer runs in the real program and sends nothing", { skip }, async () => {

@@ -30,6 +30,24 @@ export function fromPool(share, sleeve, lever, pools) {
   return p ? share * p.share : 0;
 }
 
+// The catalogue as a person reads it: one row a strategy, {id, name, runs: its backtest in each currency}. The release has
+// a row for every backtest: each variation of a strategy (its rule with something changed) under the strategy's name,
+// in each currency. A strategy's row is its own rule's; one with no backtest of its own rule shows its first variation.
+export function strategies(catalogue) {
+  const by = new Map();
+  for (const r of catalogue) {
+    const k = r.strategy_id ?? r.run_id;
+    if (!by.has(k)) by.set(k, []);
+    by.get(k).push(r);
+  }
+  return [...by].map(([id, all]) => {
+    const own = all.filter((r) => r.is_anchor !== false);
+    const first = Math.min(...all.map((r) => r.variation_id ?? 0));
+    const runs = own.length ? own : all.filter((r) => (r.variation_id ?? 0) === first);
+    return { id, name: runs[0].name, runs: [...new Map(runs.map((r) => [r.sleeve, r])).values()].sort((a, b) => a.sleeve.localeCompare(b.sleeve)) };
+  });
+}
+
 // each pool's total, as a share of its own money (1 = fully invested; above 1 = borrowing)
 export function poolTotals(book, pools) {
   const out = {};

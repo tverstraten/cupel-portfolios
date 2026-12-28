@@ -9,7 +9,7 @@ A book, as entered:
 """
 import numpy as np
 
-from . import book as B
+from . import book as B, pick
 from .accounts import ACCOUNT_TYPES, CURRENCY, account, book_settings, pool_label
 from .evaluate import book_arrays, evaluate
 from .release import Release
@@ -171,6 +171,16 @@ class Session:
         return {"builder": builder, "feasible": bool(feasible), "holdings": held, "left_out": left_out,
                 "evaluation": evaluate(s, extra, rel, held, detail=False),
                 "note": "fitted to these accounts and this list as given; cupel's own examples add screens and limits"}
+
+    def build(self, book, builder, say=None):
+        """A portfolio for the book's accounts, its strategies chosen and weighted as cupel builds its sample portfolios
+        (pick.py): `withdrawal`, or `cagr_dd` with a worst fall of pick.MAX_DD. Returns {holdings, feasible}."""
+        if builder not in ("withdrawal", "cagr_dd"):
+            raise CoreError(f"a portfolio is built for withdrawal or cagr_dd, not {builder!r}")
+        rel = self._release()
+        s, extra = settings_of(book, rel.rates)
+        held, ok = pick.build(s, extra, rel, builder, SEED, say or (lambda *a, **k: None))
+        return {"builder": builder, "holdings": held, "feasible": ok}
 
     def self_check(self, cases):
         """Each reference case computed here and compared with the figures stored for it: [{name, ok, differences}].

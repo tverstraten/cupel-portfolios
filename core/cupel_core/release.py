@@ -2,7 +2,8 @@
 a manifest (its id, what it is as of, the rating method, and each part's name, size and SHA-256) and the parts,
 Parquet files: `runs.parquet` (one row a run: what it is and its ratings), `equity/<from>-<to>.parquet` (each
 run's daily equity, with its gross exposure and margin where the engine gave them), `fx.parquet` and
-`margin_rate.parquet`.
+`margin_rate.parquet`; since release 5 also `candidates/<currency>.parquet` (the runs a portfolio is built from, in
+the builder's order, with their days) and `simulated.parquet` (the years before a fund a run trades existed, rebuilt).
 
 The reader takes the manifest and a function that returns a part's bytes. It checks every part against the
 manifest before reading it and refuses a release that fails: a book is never computed from data that is not the
@@ -89,6 +90,13 @@ class Release:
         missing = sorted(set(self.runs) - set(self._curves))
         if missing and not self._later:
             raise CoreError(f"the release lists {len(missing)} runs with no equity (the first: {missing[:5]})")
+        # {run: (days, values)}, joining the run's first day; a run's own figures never include them
+        self.simulated = {}
+        if "simulated.parquet" in names:
+            t = read("simulated.parquet")
+            for rid, a, b in self._cut(t):
+                self.simulated[rid] = (_days(t.column("day"))[a:b], t.column("equity").to_numpy(zero_copy_only=False)[a:b].astype(float))
+        self._candidates = {}
         t = read("fx.parquet")
         self.fx_days = _days(t.column("day"))
         self.fx_vals = np.asarray(t.column("cad_per_usd").to_numpy(zero_copy_only=False), dtype=float)
@@ -105,6 +113,51 @@ class Release:
         if run_id not in self._curves:
             raise CoreError(f"run {run_id} is not in this release (as of {self.as_of})")
         return self._curves[run_id]
+
+    @staticmethod
+    def _cut(t):
+        """[(run, its first row, the row after its last)]: each run's rows are together, in day order (as written)."""
+        ids = np.asarray(t.column("run_id").to_numpy(zero_copy_only=False))
+        cut = np.flatnonzero(np.r_[True, ids[1:] != ids[:-1], True]) if len(ids) else np.zeros(1, int)
+        return [(int(ids[a]), int(a), int(b)) for a, b in zip(cut[:-1], cut[1:])]
+
+    def with_simulated(self, run_id, use=True):
+        """(days, values) of a run, its simulated years before its own where it has them."""
+        d, v, _ = self.curve(run_id)
+        if not use or run_id not in self.simulated:
+            return d, v
+        sd, sv = self.simulated[run_id]
+        return np.concatenate([sd, d]), np.concatenate([sv, v])
+
+    def candidate_sleeves(self):
+        """The currencies this release has candidates in, in the builder's order."""
+        got = sorted(p["part"][11:-8] for p in self.manifest["parts"] if p["part"].startswith("candidates/"))
+        if not got:
+            raise CoreError("this data was made before the app could build a portfolio: it needs newer data")
+        return got
+
+    def candidates(self, sleeve):
+        """The runs a portfolio is built from in a currency, in the builder's order: [{run, strategy, sleeve, shorts,
+        margin_unknown}]. Their days are read with them (`curve`)."""
+        part = f"candidates/{sleeve}.parquet"
+        if sleeve not in self._candidates:
+            try:
+                data = self._get_part(part)
+            except FileNotFoundError:
+                raise CoreError("the strategies to choose from have not been downloaded yet: connect to the internet "
+                                "and build again") from None
+            t = _table(check_part(self.manifest, part, data))
+            days = _days(t.column("day"))
+            eq, margin = (np.asarray(t.column(c).to_numpy(zero_copy_only=False), dtype=float) for c in ("equity", "margin"))
+            unknown = t.column("margin_unknown").to_pylist()
+            out = []
+            for rid, a, b in self._cut(t):
+                run = self.runs[rid]
+                self._curves.setdefault(rid, (days[a:b], eq[a:b], margin[a:b]))
+                out.append({"run": rid, "strategy": run["strategy_id"], "sleeve": sleeve, "shorts": bool(run.get("shorts")),
+                            "margin_unknown": bool(unknown[a])})
+            self._candidates[sleeve] = out
+        return self._candidates[sleeve]
 
     def _read_run(self, run_id):
         import pyarrow.compute as pc

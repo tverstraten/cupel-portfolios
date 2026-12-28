@@ -4,8 +4,7 @@
 // its worker on the shipped Python runtime, and cupel's API stood in for by a server that serves the small test
 // release and records every request made to it.
 //
-// The screens are built twice here, pointed at that server: once as a release makes them (the optimizer off) and
-// once with it on. Where Tauri is not there the app keeps its files in the browser's own storage (src/lib/store.js).
+// The screens are built twice here, pointed at that server: as a release makes them, and with the optimizer left out. Where Tauri is not there the app keeps its files in the browser's own storage (src/lib/store.js).
 //
 //   npm run test:e2e
 import assert from "node:assert/strict";
@@ -47,7 +46,7 @@ before(async () => {
   execFileSync(process.execPath, [path.join(APP, "scripts", "bundle-core.mjs")], { cwd: APP, stdio: "pipe" });
   api = await apiServer(fixture());
   site = await serveDir(build("dist-e2e", api.url));
-  siteOpt = await serveDir(build("dist-e2e-opt", api.url, { VITE_CUPEL_OPTIMIZER: "on" }));
+  siteOpt = await serveDir(build("dist-e2e-opt", api.url, { VITE_CUPEL_OPTIMIZER: "off" }));
   browser = await chromium.launch({ channel: "msedge", headless: true });
   context = await browser.newContext({ locale: "en-CA", acceptDownloads: true });
   page = await context.newPage();
@@ -137,14 +136,15 @@ test("signing in: the browser opens on cupel's page, the app shows the same code
 test("the data arrives by itself: nothing is pressed, every part is checked, and the self-check passes", async () => {
   await fetched();
   await page.click(id("tab-data"));
-  assert.match(await page.textContent(id("data-state")), /Data as of 2025-12-31 \(release 1, 8 strategy runs\)/);
+  assert.match(await page.textContent(id("data-state")), /Data as of 2025-12-31 \(release 1, 14 strategy runs\)/);
   assert.match(await page.textContent(id("data-ok")), /Newer data was fetched and checked/);
   await page.waitForSelector(id("check-pass"), { timeout: 120000 });
   assert.match(await page.textContent(id("check-pass")), /2 reference portfolios match/);
   assert.match(await page.textContent(id("data-line")), /data as of 2025-12-31/);
   // every request for the release carried the app's token, and none before it had one
   const rel = api.requests.filter((r) => r.path.startsWith("/api/v1/releases/"));
-  assert.equal(rel.length, 1 + fixture().manifest.parts.length);   // the days too: the self-check holds their strategies
+  // the days too, for the self-check holds their strategies; not what a portfolio is built from, until one is
+  assert.equal(rel.length, 1 + fixture().manifest.parts.filter((p) => !p.part.startsWith("candidates/")).length);
   assert.ok(rel.every((r) => r.token));
   // asked again (nobody has to): nothing new to fetch
   const before = api.requests.length;
@@ -392,13 +392,28 @@ test("nothing left the machine but the sign-in and the release", async () => {
   assert.deepEqual(errors.filter((e) => !/Failed to load resource|ERR_|net::/.test(e)), []);
 });
 
-test("a release build has no optimizer; a build with it switched on finds the expected weights and can be stopped", async () => {
-  assert.equal(await page.locator(id("tab-optimize")).count(), 0);
-  const p = await context.newPage();
+test("the Optimize screen finds the expected weights and can be stopped", async () => {
+  // a build may leave it out, and what builds a portfolio with it
+  const off = await context.newPage();
+  await off.goto(siteOpt.url);
+  await ready(off);
+  await signIn(off);
+  await off.click(id("acct-add"));
+  await off.waitForSelector(id("catalogue"));
+  assert.equal(await off.locator(id("tab-optimize")).count(), 0);
+  assert.equal(await off.locator(id("auto")).count(), 0);
+  await off.close();
+
+  const own = await browser.newContext({ locale: "en-CA" });
+  const p = await own.newPage();
   const sentBefore = api.requests.length;
-  await p.goto(siteOpt.url);
+  await p.goto(site.url);
   await ready(p);
-  await signIn(p);
+  const [opened] = await Promise.all([own.waitForEvent("page"), p.click(id("signin-start"))]);
+  await opened.close();
+  await p.waitForSelector(id("signin-check"));
+  api.approve();
+  await p.waitForSelector(id("tab-book"), { timeout: 30000 });
   await p.click(id("tab-data"));
   await p.waitForSelector(id("check-pass"), { timeout: 120000 });
   await p.click(id("tab-book"));
@@ -423,7 +438,7 @@ test("a release build has no optimizer; a build with it switched on finds the ex
   await p.click(id("opt-use"));
   await p.click(id("tab-book"));
   assert.ok((await p.locator(`${id("holdings")} tbody tr`).count()) >= 4);
-  await p.close();
+  await own.close();
 });
 
 test("an American's portfolio: US account types, US dollars, no margin settings, and results before and after tax", async () => {
@@ -458,8 +473,21 @@ test("an American's portfolio: US account types, US dollars, no margin settings,
   await p.waitForFunction((sel) => /600,000 USD in all/.test(document.querySelector(sel)?.textContent ?? ""), id("capital"));
   assert.deepEqual(await p.locator(`${id("pools")} li`).allTextContents(), ["USD: 600,000 USD (100.0% of the total)"]);
   // only US-dollar strategies are offered, and none that sells short
-  assert.deepEqual(await p.locator(`${id("catalogue")} tbody tr td:nth-child(2)`).allTextContents(), ["USD", "USD", "USD", "USD"]);
+  assert.deepEqual(await p.locator(`${id("catalogue")} tbody tr td:nth-child(2)`).allTextContents(), Array(7).fill("USD"));
   assert.equal(await p.locator(id("add-204-USD-0")).count(), 0);
+  // built for them: chosen by the core, put in the portfolio and worked out; what was there can be put back
+  await p.click(id("add-202-USD-0"));
+  await p.click(id("auto-build"));
+  await p.waitForSelector(id("auto-built"), { timeout: 300000 });
+  assert.ok((await p.locator(`${id("holdings")} tbody tr`).count()) >= 5);
+  await p.waitForFunction((sel) => !document.querySelector(sel), id("stop"), { timeout: 120000 });
+  await p.click(id("auto-results"));
+  assert.ok(Math.abs((await raw("fig-withdrawal", p)) - 0) > 0.01);
+  assert.equal(await p.locator(id("no-breaks")).count(), 1);
+  await p.click(id("tab-book"));
+  await p.click(id("auto-undo"));
+  assert.deepEqual(await p.locator(`${id("holdings")} tbody tr td:first-child`).allTextContents(), ["US trend following"]);
+  await p.fill(id("weight-202-USD-0"), "0");
   await p.click(id("add-201-USD-0"));
   await p.click(id("add-203-USD-0"));
   await p.fill(id("weight-201-USD-0"), "50");
@@ -488,4 +516,69 @@ test("an American's portfolio: US account types, US dollars, no margin settings,
   if (process.env.SHOT) { await p.click(id("tab-book")); await p.screenshot({ path: process.env.SHOT, fullPage: true }); }
   assert.deepEqual(wrong, []);
   await us.close();
+});
+
+test("everything a person can press, fill in or read a figure under has a flyover, by pointer and by keyboard, in both languages", async () => {
+  const ctx = await browser.newContext({ locale: "en-CA" });
+  const p = await ctx.newPage();
+  await p.goto(site.url);
+  await ready(p);
+  // what has no flyover of its own nor sits in something that has one: the language's options and hidden inputs aside
+  const bare = () => p.evaluate(() => [...document.querySelectorAll("button, th, h2, h3, label, main input, main select, .tile, svg.chart, main a")]
+    .filter((e) => !e.hidden && !(e.tagName === "TH" && !e.textContent) && !e.closest("[data-tip]"))
+    .filter((e) => !(e.closest("td") || e.closest("svg")))
+    .map((e) => `${e.tagName} ${e.dataset.testid ?? ""} ${e.textContent.slice(0, 40)}`));
+  assert.deepEqual(await bare(), []);
+  const [opened] = await Promise.all([ctx.waitForEvent("page"), p.click(id("signin-start"))]);
+  await opened.close();
+  await p.waitForSelector(id("signin-check"));
+  assert.deepEqual(await bare(), []);
+  api.approve();
+  await p.waitForSelector(id("tab-book"), { timeout: 30000 });
+  await fetched(p);
+  await p.setInputFiles(id("book-file"), { name: "b.json", mimeType: "application/json",
+                                           buffer: Buffer.from(JSON.stringify({ kind: "cupel-book", version: 1, book: BOOK })) });
+  await p.waitForSelector(id("holdings"));
+  await p.click(id("tab-results"));
+  await p.click(id("evaluate"));
+  await p.waitForSelector(id("result-holdings"), { timeout: 180000 });
+  for (const lang of ["en", "fr"]) {
+    await p.selectOption(id("lang"), lang);
+    for (const tab of ["book", "results", "optimize", "data", "account"]) {
+      await p.click(id(`tab-${tab}`));
+      assert.deepEqual(await bare(), [], `${lang}, ${tab}`);
+    }
+  }
+  await p.selectOption(id("lang"), "en");
+  await p.click(id("tab-results"));
+  // the pointer rests on a figure: its words come up, whole and inside the window; leaving takes them away
+  await p.hover(id("fig-cagr"));
+  await p.waitForSelector(id("flyover"));
+  assert.match(await p.textContent(id("flyover")), /grew in an average year/);
+  const inside = () => p.evaluate((sel) => { const b = document.querySelector(sel).getBoundingClientRect(); return b.left >= 0 && b.top >= 0 && b.right <= innerWidth && b.bottom <= innerHeight; }, id("flyover"));
+  assert.ok(await inside());
+  if (process.env.SHOT) await p.screenshot({ path: process.env.SHOT.replace(/\.png$/, "-flyover.png") });
+  await p.mouse.move(2, 2);
+  await p.waitForFunction((sel) => !document.querySelector(sel), id("flyover"));
+  // a button that is switched off still says what it is for
+  await p.click(id("tab-book"));
+  const off = p.locator("button:disabled", { hasText: "Added" }).first();
+  await off.scrollIntoViewIfNeeded();
+  const box = await off.boundingBox();
+  await p.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+  await p.waitForTimeout(200);                                           // the scroll's own event may come after
+  await p.mouse.move(box.x + box.width / 2 + 2, box.y + box.height / 2);
+  await p.waitForSelector(id("flyover"));
+  assert.match(await p.textContent(id("flyover")), /already there/);
+  assert.ok(await inside());
+  // by the keyboard: Tab reaches it, Escape puts it away
+  await p.focus(id("book-name"));
+  await p.keyboard.press("Tab");
+  await p.keyboard.press("Tab");
+  await p.waitForSelector(id("flyover"));
+  assert.match(await p.textContent(id("flyover")), /Saves this portfolio/);
+  assert.equal(await p.getAttribute(id("book-export"), "aria-describedby"), "flyover");
+  await p.keyboard.press("Escape");
+  assert.equal(await p.locator(id("flyover")).count(), 0);
+  await ctx.close();
 });

@@ -1,5 +1,5 @@
 // What the app is allowed to do, held in tests (OPPORTUNITY-PLAN-APPS.md B1, B5): it reaches only cupel's API, and
-// only for its user's sign-in and the release; the one thing it opens outside itself is cupel's sign-in page; every file of code is in the app; the optimizer and the referral are
+// only for its user's sign-in and the release; the one thing it opens outside itself is cupel's sign-in page; every file of code is in the app; the referral is
 // switched off in a release build; the Python runtime it ships is exactly the one the lock file names.
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
@@ -27,7 +27,7 @@ const build = (outDir, env = {}) => {
 
 test("the window may read and write its own data folder, ask cupel's API, open cupel's sign-in page, and nothing else", () => {
   const perms = cap.permissions.map((p) => (typeof p === "string" ? p : p.identifier)).sort();
-  assert.deepEqual(perms, ["core:default", "fs:allow-appdata-read-recursive", "fs:allow-appdata-write-recursive", "http:default",
+  assert.deepEqual(perms, ["core:default", "dialog:allow-save", "fs:allow-appdata-read-recursive", "fs:allow-appdata-write-recursive", "http:default",
                            "opener:allow-open-url"]);
   // the one address it may open in the person's browser: the sign-in page on cupel's own site, and no file or program
   const opener = cap.permissions.find((p) => p.identifier === "opener:allow-open-url");
@@ -45,7 +45,10 @@ test("the window may read and write its own data folder, ask cupel's API, open c
   assert.equal(JSON.parse(fs.readFileSync(path.join(APP, "src-tauri", "tauri.test.conf.json"), "utf8")).identifier, "ca.cupel.app.test");
   assert.deepEqual(conf.app.windows.map((w) => w.label), ["main"]);
   const src = fs.readFileSync(path.join(APP, "src-tauri", "src", "main.rs"), "utf8");
-  assert.deepEqual([...src.matchAll(/tauri_plugin_(\w+)::init/g)].map((m) => m[1]).sort(), ["fs", "http", "opener"]);
+  assert.deepEqual([...src.matchAll(/tauri_plugin_(\w+)::init/g)].map((m) => m[1]).sort(), ["dialog", "fs", "http", "opener"]);
+  // it writes outside its own folder in one place: the file its person chose in the system's Save window
+  const files = fs.readdirSync(path.join(APP, "src"), { recursive: true }).map(String).filter((f) => /\.(js|jsx)$/.test(f));
+  assert.deepEqual(files.filter((f) => /plugin-dialog/.test(fs.readFileSync(path.join(APP, "src", f), "utf8").replace(/\/\/.*/g, ""))).map((f) => f.replaceAll("\\", "/")), ["lib/savefile.js"]);
   assert.ok(!/invoke_handler|Command::new|std::process|TcpListener|bind\(/.test(src), "the shell runs no command and opens no port");
 });
 
@@ -67,23 +70,23 @@ test("the API paths are the sign-in and the release, and nothing of the user's i
   // the token goes in the Authorization header and nowhere else: never in an address
   assert.ok(!/\$\{[^}]*tok/.test(src.replace(/`Bearer \$\{tok\}`/, "")), "the token is put somewhere other than the header");
   // the only places a request is made: the API client; nothing else in the app calls fetch on an address of its own making
-  for (const f of ["App.jsx", "Charts.jsx", "lib/book.js", "lib/release.js", "lib/store.js", "lib/strings.js", "lib/corehost.js", "lib/core.js", "lib/browser.js"]) {
+  for (const f of ["App.jsx", "Charts.jsx", "lib/book.js", "lib/release.js", "lib/store.js", "lib/strings.js", "lib/corehost.js", "lib/core.js", "lib/browser.js", "lib/savefile.js", "Flyover.jsx"]) {
     assert.ok(!/\bfetch\(|XMLHttpRequest|WebSocket|sendBeacon/.test(fs.readFileSync(path.join(APP, "src", f), "utf8")), `${f} makes a request of its own`);
   }
 });
 
-test("a release build holds every file of code itself, and neither the optimizer nor the referral", () => {
-  const off = build("dist-policy-off");
-  const urls = [...new Set([...off.matchAll(/https?:\/\/[A-Za-z0-9.-]+(?::\d+)?/g)].map((m) => m[0]))].sort();
+test("a release build holds every file of code itself; the builder and the optimizer are in it, and can be left out", () => {
+  const off = build("dist-policy-off", { VITE_CUPEL_OPTIMIZER: "off" });
+  const on = build("dist-policy-on");                                       // as a release makes it: no flag set
+  const urls = [...new Set([...on.matchAll(/https?:\/\/[A-Za-z0-9.-]+(?::\d+)?/g)].map((m) => m[0]))].sort();
   const known = [API, SITE, DONATION, "http://www.w3.org", "https://react.dev", "http://ipc.localhost", "https://tauri.app", "http://tauri.localhost", "https://tauri.localhost"];
   assert.deepEqual(urls.filter((u) => !known.includes(u)), [], "an address in the built files that is not the API's");
-  const html = fs.readFileSync(path.join(APP, "dist-policy-off", "index.html"), "utf8");
+  const html = fs.readFileSync(path.join(APP, "dist-policy-on", "index.html"), "utf8");
   assert.ok(![...html.matchAll(/(?:src|href)="([^"]+)"/g)].some((m) => /^(https?:)?\/\//.test(m[1])), "index.html loads something from another site");
-  assert.ok(!off.includes("opt-run"), "the optimizer's screen is in a release build");
-  assert.ok(!off.includes("opt-found") && !off.includes("opt-builder"), "the optimizer's screen is in a release build");
-  // and the check can tell: a build with the switch on does hold it
-  const on = build("dist-policy-on", { VITE_CUPEL_OPTIMIZER: "on" });
-  assert.ok(on.includes("opt-run") && on.includes("opt-found") && on.includes("opt-builder"));
+  for (const x of ["opt-run", "opt-found", "opt-builder", "auto-build"]) {
+    assert.ok(on.includes(x), `${x} is not in a release build`);
+    assert.ok(!off.includes(x), `${x} is in a build with the optimizer off`);
+  }
   for (const d of ["dist-policy-off", "dist-policy-on"]) fs.rmSync(path.join(APP, d), { recursive: true, force: true });
 });
 

@@ -22,7 +22,8 @@ export async function sha256Hex(bytes) {
 }
 
 const DAYS = /^equity\/(\d+)-(\d+)\.parquet$/;
-export const onDemand = (part) => DAYS.test(part);
+const CANDIDATES = /^candidates\/[A-Z]+\.parquet$/;         // what a portfolio is built from, by currency
+export const onDemand = (part) => DAYS.test(part) || CANDIDATES.test(part);
 const unread = (part) => /^(edge|mechanism)\//.test(part);
 const atOnce = (p) => !onDemand(p.part) && !unread(p.part);
 
@@ -89,6 +90,16 @@ export async function partsOf(store, api, release, runs, given = new Set(), onPr
     const m = DAYS.exec(p.part);
     return m && !given.has(p.part) && runs.some((r) => r >= Number(m[1]) && r <= Number(m[2]));
   });
+  return bring(store, api, release, want, onProgress);
+}
+
+// The strategies a portfolio is built from, and their days: the parts not in `given`, as partsOf does.
+export async function candidatesOf(store, api, release, given = new Set(), onProgress = () => {}) {
+  const want = release.manifest.parts.filter((p) => CANDIDATES.test(p.part) && !given.has(p.part));
+  return bring(store, api, release, want, onProgress);
+}
+
+async function bring(store, api, release, want, onProgress) {
   const out = new Map();
   for (const p of want) {
     const at = partPath(release.release_id, p.part);

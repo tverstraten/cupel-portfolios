@@ -5,27 +5,42 @@
  "rating_method": "fixture",
  "made_at": "2026-10-05 00:00:00",
  "base_release": null,
- "runs": 8,
+ "runs": 14,
  "parts": [
   {
    "part": "runs.parquet",
-   "sha256": "f093ceb44af2410e1337c5f9b44ec6bda06306a893f36dfe42cd4750baba0a1e",
-   "bytes": 7111
+   "sha256": "783536b6fe60df07809ca49b0633ab4f6dfffee6c2d1392424a6526dbec8253f",
+   "bytes": 7330
   },
   {
-   "part": "equity/0000101-0000204.parquet",
-   "sha256": "611aa8bf98ea9e5f8002dda2ff9cdeb65e0b4b240992c3901c752a5c1588ef49",
-   "bytes": 380886
+   "part": "equity/0000101-0000207.parquet",
+   "sha256": "f62d3758e0f72300a75db595ffaffc3236c9ef5b59e75d687146f8f0cc60aac8",
+   "bytes": 654137
   },
   {
    "part": "fx.parquet",
-   "sha256": "4f364d0f4a548c9f60d4db95c5f058ba728efb228dc2dbf3d512d7b67add61d8",
+   "sha256": "47c718371774be04c895f2d4b2937b38191dc2bd16ee85800d1ce8e7c0e5487a",
    "bytes": 53866
   },
   {
    "part": "margin_rate.parquet",
-   "sha256": "17cca82aef1f88433b3316fa3a993083848a6035c2b5eba0ea94adba3209dab9",
+   "sha256": "53301a56292fc67946f9e07cbb70187afb7f1eba4cca704c793fda7532320dd7",
    "bytes": 7114
+  },
+  {
+   "part": "candidates/CAD.parquet",
+   "sha256": "1cce8afcf7b31aa1083c063035f6d2648453440cd5b26bebd2018efe685468ae",
+   "bytes": 333983
+  },
+  {
+   "part": "candidates/USD.parquet",
+   "sha256": "6479e1fa51654b2dc1a097aab2567cd30788a4929c06a6d11f7f27d1da034c72",
+   "bytes": 286336
+  },
+  {
+   "part": "simulated.parquet",
+   "sha256": "e41ac0cdc3c877e0088ce8e86f095fdcf082dd81a5453d272b4687b5b5582fc5",
+   "bytes": 2138
   },
   {
    "part": "reference.json",

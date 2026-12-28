@@ -70,7 +70,7 @@ def raises(fn, *words):
 
 def test_the_release_is_read_and_every_part_checked():
     s, manifest, _ = load()
-    assert len(s.rel.runs) == manifest["runs"] == 8
+    assert len(s.rel.runs) == manifest["runs"] == 14
     cat = s.catalogue()
     assert [r["run_id"] for r in cat] == sorted(s.rel.runs) and all(isinstance(r["name"], str) for r in cat)
     days, eq, margin = s.rel.curve(104)
@@ -81,7 +81,7 @@ def test_the_release_is_read_and_every_part_checked():
 def test_a_changed_part_is_refused_and_the_release_in_hand_is_kept():
     from cupel_core.api import Session
     s, manifest, _ = load()
-    part = "equity/0000101-0000204.parquet"
+    part = "equity/0000101-0000207.parquet"
     good = (HERE / "release" / part).read_bytes()
     flipped = good[:1000] + bytes([good[1000] ^ 1]) + good[1001:]
     other = Session()
@@ -89,7 +89,7 @@ def test_a_changed_part_is_refused_and_the_release_in_hand_is_kept():
     assert other.rel is None
     raises(lambda: other.open(manifest, lambda p: good[:-1] if p == part else (HERE / "release" / p).read_bytes()), "bytes")
     raises(lambda: s.open(manifest, lambda p: flipped if p == part else (HERE / "release" / p).read_bytes()), "checksum")
-    assert s.rel is not None and len(s.rel.runs) == 8                      # the one it had is still the one in hand
+    assert s.rel is not None and len(s.rel.runs) == 14                      # the one it had is still the one in hand
     raises(lambda: Session().open(dict(manifest, format=2), lambda p: b""), "format")
     raises(lambda: Session().catalogue(), "no release")
 
@@ -391,6 +391,60 @@ def test_a_release_opened_lazily_gives_the_same_figures_and_says_what_is_not_her
     lazy.open(manifest, part, lazy=True)
     assert not any(p.startswith("equity/") for p in asked) and "rules" not in lazy.catalogue()[0]
     raises(lambda: lazy.evaluate(book()), "have not been downloaded")
-    here.add("equity/0000101-0000204.parquet")
+    here.add("equity/0000101-0000207.parquet")
     d = differences(lazy.evaluate(book()), s.evaluate(book()))
     assert not d, d[:3]
+
+
+def test_a_portfolio_is_built_for_the_accounts_within_every_limit():
+    s, _, _ = load()
+    want = json.loads((HERE / "expected.json").read_text(encoding="utf-8"))
+    for key, builder in (("book", "withdrawal"), ("us_book", "cagr_dd")):
+        b = json.loads(json.dumps(want["self_check"][0 if key == "book" else 1]["book"]))
+        got = s.build(b, builder)
+        assert got["feasible"]
+        # another runtime's last digits may end the fit at a slightly different mix: what it is worth is the same
+        a, e = (s.evaluate(dict(b, holdings=h), detail=False) for h in (got["holdings"], want["build"][key]["holdings"]))
+        k = "withdrawal" if builder == "withdrawal" else "cagr"
+        assert abs(a[k] - e[k]) < 5e-4, (a[k], e[k])
+        assert not a["breaks"], a["breaks"]
+        held, by = sum(h["weight"] for h in got["holdings"]), {}
+        for h in got["holdings"]:
+            assert h["run"] != 204                                             # graded below B: never chosen
+            sid = s.rel.runs[h["run"]]["strategy_id"]
+            by[sid] = by.get(sid, 0) + h["weight"]
+        assert max(by.values()) <= 0.2 * held + 1e-6, by                       # a strategy and its variations together
+        if builder == "cagr_dd":
+            assert a["max_drawdown"] <= 0.25 + 1e-6
+    assert any(h["run"] == 101 for h in want["build"]["book"]["holdings"])
+    raises(lambda: s.build(b, "sortino"), "withdrawal or cagr_dd")
+
+
+def test_data_without_candidates_or_whose_candidates_are_not_here_says_so():
+    from cupel_core.api import Session
+    s, manifest, _ = load()
+    b = json.loads((HERE / "expected.json").read_text(encoding="utf-8"))["self_check"][1]["book"]
+    old, gone = Session(), Session()
+    read = lambda p: (HERE / "release" / p).read_bytes()  # noqa: E731
+    old.open(dict(manifest, parts=[p for p in manifest["parts"] if "candidates/" not in p["part"]]), read, lazy=True)
+    raises(lambda: old.build(b, "withdrawal"), "needs newer data")
+
+    def part(p):
+        if p.startswith("candidates/"):
+            raise FileNotFoundError(p)
+        return read(p)
+    gone.open(manifest, part, lazy=True)
+    raises(lambda: gone.build(b, "withdrawal"), "have not been downloaded")
+
+
+def test_a_run_with_simulated_years_has_them_in_the_results_and_it_is_said():
+    s, _, _ = load()
+    b = json.loads((HERE / "expected.json").read_text(encoding="utf-8"))["self_check"][1]["book"]
+    b["holdings"] = [{"run": 201, "sleeve": "USD", "lever": False, "weight": 0.5}, {"run": 207, "sleeve": "USD", "lever": False, "weight": 0.5}]
+    r = s.evaluate(b, detail=False)
+    j = r["joins"]
+    assert r["first_day"] == "2010-01-04" and [(x["run"], x["simulated_from"]) for x in j] == [(207, "2010-01-04")]
+    assert j[0]["tradable_from"] == str(s.rel.curve(207)[0][0]) > j[0]["simulated_from"]
+    with_sim = s.rel.with_simulated(207)[1]
+    real = s.rel.curve(207)[1]
+    assert abs(with_sim[len(with_sim) - len(real) - 1] / real[0] - 1) < 1e-9    # they join the run's first day

@@ -2,7 +2,8 @@
 // back, a book saved to a file and opened again, a file that is not one refused in words, and the API's answers.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { exportBook, fitToPools, fromPool, importBook, newBook, poolTotals, setHolding, toPool } from "../src/lib/book.js";
+import { exportBook, fitToPools, fromPool, importBook, newBook, poolTotals, setHolding, strategies, toPool } from "../src/lib/book.js";
+import { fileName } from "../src/lib/savefile.js";
 import { STRINGS } from "../src/lib/strings.js";
 import { EXPECTED } from "./helpers.mjs";
 
@@ -50,4 +51,16 @@ test("a file that is not a book is refused, with a message the app has in both l
 test("a portfolio starts in the system's own country: the United States for en-US, else Canada", async () => {
   const { systemCountry } = await import("../src/lib/book.js");
   assert.deepEqual(["en-US", "en-CA", "fr-CA", undefined].map((language) => systemCountry({ language })), ["US", "CA", "CA", "CA"]);
+});
+
+test("the catalogue has one row a strategy: its own rule's backtest in each currency, and no variation of it", () => {
+  const run = (run_id, strategy_id, sleeve, variation_id, is_anchor) => ({ run_id, strategy_id, sleeve, variation_id, is_anchor, name: `S${strategy_id}` });
+  const got = strategies([run(1, 10, "USD", 5, true), run(2, 10, "CAD", 5, true), run(3, 10, "USD", 6, false), run(4, 10, "CAD", 7, false),
+                          run(5, 11, "USD", 9, false), run(6, 11, "USD", 8, false)]);
+  assert.deepEqual(got.map((s) => [s.id, s.name, s.runs.map((r) => r.run_id)]), [[10, "S10", [2, 1]], [11, "S11", [6]]]);
+});
+
+test("a file's name is one Windows and macOS accept", () => {
+  assert.equal(fileName('My: "plan" / 2027?.'), "My plan 2027.cupel-book.json");
+  assert.equal(fileName(""), "cupel.cupel-book.json");
 });
