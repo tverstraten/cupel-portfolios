@@ -6,6 +6,24 @@ Built on [Tauri 2](https://tauri.app) + React, with the calculations running in 
 
 ---
 
+## Quickstart
+
+1. **Download it.** [Windows](https://github.com/tverstraten/cupel-portfolios/releases/latest/download/cupel-windows.exe) or [Mac](https://github.com/tverstraten/cupel-portfolios/releases/latest/download/cupel-macos.dmg) (a Mac with Apple silicon).
+2. **Open it.** On Windows, run the file. On a Mac, open it and drag Cupel to Applications. The app is not signed yet, so your computer may warn you the first time:
+   - **Windows:** choose **More info**, then **Run anyway**.
+   - **Mac:** try to open it once, then go to System Settings, **Privacy & Security**, and choose **Open Anyway**.
+3. **Sign in.** Press **Sign in**. Your browser opens on Cupel's site: sign in or create a free account there, check that the page shows the same code as the app, and press **Sign the app in**. The app then downloads the list of strategies.
+4. **Add your accounts.** On **Portfolio**, press **Add an account** for each one, then choose its type (an IRA or 401(k), a Roth, a brokerage account; an RRSP, a TFSA, a margin account) and enter its balance. In Canada, also enter how much of it is in US dollars: US strategies are held with that money.
+5. **Check the tax rates.** They start at common ones. Put in your own.
+6. **Pick strategies.** Search the list at the bottom and press **Add**. Each starts at 10% of that money. Change the percentages under **What it holds**; whatever you leave over stays in cash.
+7. **See the results.** Go to **Results** and press **Work it out**. You get the yearly withdrawal, the growth and the worst fall, before and after tax. The first time you use a strategy, the app downloads its price history.
+
+Your portfolio is kept on your computer. **Save to a file** makes a copy you can open again.
+
+**Just looking?** You can try it without an account. [Download this repository](https://github.com/tverstraten/cupel-portfolios/archive/refs/heads/master.zip), unzip it, press **Open data folder** in the app and choose the `sample` folder. Its strategies are made up.
+
+---
+
 ## Why desktop, not a web app?
 
 The specific capabilities this app delivers — growth analysis showing what your combined allocation has actually compounded to, personalised withdrawal-rate modelling against your actual holdings, Monte Carlo simulation of long-term outcomes, and portfolio-weight optimisation toward a financial objective you set — cross a line that financial regulators draw carefully.
@@ -144,11 +162,11 @@ The Portfolio screen is your book editor. Everything you enter here is stored in
 
 **Accounts and pools.** Add one entry per account (e.g. "Roth IRA at Fidelity" and "401(k)", or "RRSP at TD" and "TFSA at Questrade"). Choose your country first if you are not signed in (a signed-in account uses its own), then give each account a type from the table under [Account-type rules](#account-type-rules); the type determines which rules apply.
 
-**The strategy catalogue.** The right panel lists every strategy in the data release — each strategy is a set of holdings (equities, ETFs, or synthetics) with a defined rebalancing rule and a full historical run. Pick any strategy and assign it to an account pool at a weight (e.g., 30% of the money in your IRAs in this strategy).
+**The strategy catalogue.** The list at the bottom of the screen has the strategies in the data release, the first 200 that match your search — each strategy is a set of holdings (equities, ETFs, or synthetics) with a defined rebalancing rule and a full historical run. Pick any strategy and assign it to an account pool at a weight (e.g., 30% of the money in your IRAs in this strategy).
 
-**Weights.** Within each account you assign percentage weights to strategies. The weights within a pool must sum to 100%. The pool balance is set on the account; the Python core allocates the balance across strategies by weight before evaluating the combined result.
+**Weights.** Within each account you assign percentage weights to strategies. Weights that come to less than 100% of a pool leave the rest in cash; more than 100% is borrowing, which only a margin account may do. The pool balance is set on the account; the Python core allocates the balance across strategies by weight before evaluating the combined result.
 
-**Save and load.** The toolbar has **Save book** and **Open book** buttons. Books are plain JSON files (`*.cupel-book.json`) you can version-control or share.
+**Save and load.** The buttons at the top are **Save to a file** and **Open a file**. Books are plain JSON files (`*.cupel-book.json`) you can version-control or share.
 
 ---
 
@@ -156,7 +174,7 @@ The Portfolio screen is your book editor. Everything you enter here is stored in
 
 <!-- Screenshot: docs/screenshots/results.png — results tab showing withdrawal rate, Monte Carlo fan, equity curve, and a holdings table with per-strategy contributions. Run `npm run dev`, open a book with a few strategies, click Evaluate. -->
 
-Click **Evaluate** (or it runs automatically after loading a book) to send your portfolio configuration to the Python core. The core runs entirely on your machine; results appear in seconds.
+Press **Work it out** to send your portfolio configuration to the Python core. The core runs entirely on your machine; results appear in seconds.
 
 **Summary tiles**
 
