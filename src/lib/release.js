@@ -7,6 +7,10 @@
 //   releases/current.json            {release_id}: the release in hand
 //   releases/<id>/manifest.json      a release's manifest
 //   releases/<id>/<part>             its parts, each written only after its checksum matched
+//
+// A release is over 5 GB, nearly all of it the strategies' days (equity/<first run>-<last run>.parquet). Those are
+// not fetched with the release: `partsOf` brings the ones a portfolio's strategies are in when it is worked out, and
+// they stay here. The parts the app does not read (edge/, mechanism/) are never fetched.
 // A part the release in hand already has, with the same SHA-256, is copied and not downloaded again: an update
 // downloads the differences.
 
@@ -16,6 +20,11 @@ export async function sha256Hex(bytes) {
   const d = await globalThis.crypto.subtle.digest("SHA-256", bytes);
   return [...new Uint8Array(d)].map((b) => b.toString(16).padStart(2, "0")).join("");
 }
+
+const DAYS = /^equity\/(\d+)-(\d+)\.parquet$/;
+export const onDemand = (part) => DAYS.test(part);
+const unread = (part) => /^(edge|mechanism)\//.test(part);
+const atOnce = (p) => !onDemand(p.part) && !unread(p.part);
 
 const partPath = (id, part) => `releases/${id}/${part}`;
 
@@ -59,15 +68,40 @@ export async function inHand(store) {
   }
 }
 
-// every part of the release in hand, read back and checked again: Map(part -> bytes). Throws ReleaseError when a
+// the parts fetched with the release in hand, read back and checked again: Map(part -> bytes). Throws ReleaseError when a
 // part is missing or no longer matches (a damaged disk, a file changed by hand): the caller downloads again.
 export async function readParts(store, release) {
   const out = new Map();
-  for (const p of release.manifest.parts) {
+  for (const p of release.manifest.parts.filter(atOnce)) {
     const bytes = await store.readBytes(partPath(release.release_id, p.part));
     if (!bytes) throw new ReleaseError(`${p.part} of release ${release.release_id} is not on this machine`);
     if ((await sha256Hex(bytes)) !== p.sha256) throw new ReleaseError(`${p.part} of release ${release.release_id} no longer matches its checksum`);
     out.set(p.part, bytes);
+  }
+  return out;
+}
+
+// The days of these runs: Map(part -> bytes) of the parts they are in, less those in `given` (part names). Each is read
+// from this machine when it is here and matches, and otherwise fetched with `api` (null: a release from a folder, or
+// signed out), checked and kept. Throws ReleaseError for one that does not match, and the API's error with no network.
+export async function partsOf(store, api, release, runs, given = new Set(), onProgress = () => {}) {
+  const want = release.manifest.parts.filter((p) => {
+    const m = DAYS.exec(p.part);
+    return m && !given.has(p.part) && runs.some((r) => r >= Number(m[1]) && r <= Number(m[2]));
+  });
+  const out = new Map();
+  for (const p of want) {
+    const at = partPath(release.release_id, p.part);
+    let bytes = await store.readBytes(at);
+    if (!bytes || (await sha256Hex(bytes)) !== p.sha256) {
+      if (!api) throw new ReleaseError(`${p.part} of release ${release.release_id} is not on this machine`);
+      bytes = await api.part(release.release_id, p.part);
+      if (bytes.length !== p.bytes) throw new ReleaseError(`${p.part} came as ${bytes.length} bytes and the release says ${p.bytes}: not kept`);
+      if ((await sha256Hex(bytes)) !== p.sha256) throw new ReleaseError(`${p.part} does not match the release's checksum: not kept`);
+      await store.writeBytes(at, bytes);
+    }
+    out.set(p.part, bytes);
+    onProgress({ done: out.size, total: want.length });
   }
   return out;
 }
@@ -93,8 +127,8 @@ export async function update(store, api, onProgress = () => {}) {
   }
   const old = new Map((!wasLocal && before && before.release_id !== id ? before.manifest.parts : []).map((p) => [p.part, p.sha256]));
   let done = 0, bytes = 0;
-  const total = manifest.parts.length;
-  for (const p of manifest.parts) {
+  const now = manifest.parts.filter(atOnce), total = now.length;
+  for (const p of now) {
     const at = partPath(id, p.part);
     let from = "downloaded";
     let have = await store.readBytes(at);                       // left by a download that was interrupted
@@ -114,6 +148,12 @@ export async function update(store, api, onProgress = () => {}) {
     }
     done++; bytes += p.bytes;
     onProgress({ done, total, bytes, part: p.part, from });
+  }
+  // the days already here that the new release has unchanged come along, so what was held still works with no network
+  for (const p of manifest.parts) {
+    if (!onDemand(p.part) || old.get(p.part) !== p.sha256) continue;
+    const prev = await store.readBytes(partPath(before.release_id, p.part));
+    if (prev && (await sha256Hex(prev)) === p.sha256) await store.writeBytes(partPath(id, p.part), prev);
   }
   await store.writeText(`releases/${id}/manifest.json`, JSON.stringify(manifest));
   // only now is it the release in hand; the one before goes after that

@@ -1,6 +1,6 @@
 # cupel-portfolios
 
-A desktop portfolio tool for DIY investors. You enter your accounts, pick strategies from the catalogue, set weights, and the app works out the numbers — withdrawal rate, growth, drawdowns, Monte Carlo fan — on your own machine. Your balances and holdings are never sent anywhere. It runs locally because the analysis it does would be regulated as investment advice if delivered over a web service — see [Why desktop, not a web app?](#why-desktop-not-a-web-app) below.
+A desktop portfolio tool for DIY investors in Canada and the United States. You enter your accounts, pick strategies from the catalogue, set weights, and the app works out the numbers — withdrawal rate, growth, drawdowns, Monte Carlo fan — on your own machine. Your balances and holdings are never sent anywhere. It runs locally because the analysis it does would be regulated as investment advice if delivered over a web service — see [Why desktop, not a web app?](#why-desktop-not-a-web-app) below.
 
 Built on [Tauri 2](https://tauri.app) + React, with the calculations running in Python ([Pyodide](https://pyodide.org)) inside a Web Worker. English and French. Windows (NSIS installer) and macOS (DMG).
 
@@ -28,7 +28,7 @@ This is the primary reason this is a desktop application and not a web service.
 
 A DIY investor managing their own accounts faces two problems that spreadsheets handle badly and that wealth-management software either doesn't expose or locks behind a fee.
 
-The first is a growth question: **is my combined portfolio actually compounding as efficiently as it should, given how my holdings interact across accounts?** Individual strategy performance is easy to look up; the combined result — accounting for correlations, weights, tax drag, and account-type constraints — is not.
+The first is a growth question: **is my combined portfolio actually compounding as efficiently as it should, given how my holdings interact across accounts?** Individual strategy performance is easy to look up; the combined result — accounting for correlations, weights and account-type constraints — is not.
 
 The second is a sustainability question, most relevant to anyone drawing or approaching income: **will it last?**
 
@@ -63,17 +63,46 @@ These are not simulated projections. They are the actual historical returns of t
 
 ### Account-type rules
 
-Canadian registered accounts have legal constraints. The app knows them:
+What an account may hold depends on its type and its country. The app covers Canada and the United States:
 
-- **RRSP / RRIF / LIRA** — no short positions, no borrowing
-- **TFSA** — same restrictions
-- **Margin** — can hold short positions, can borrow, attracts tax on dividends and realised gains
+| Country | Account type in the app | Use it for | Currency | Borrow | Sell short |
+|---------|-------------------------|------------|----------|--------|------------|
+| United States | Traditional IRA, 401(k) or HSA | Traditional, rollover, SEP and SIMPLE IRAs; a 401(k), 403(b) or HSA that lets you choose your own funds and stocks | USD | No | No |
+| United States | Roth IRA or Roth 401(k) | Roth IRAs and Roth workplace plans, on the same condition | USD | No | No |
+| United States | Taxable brokerage (cash) | An individual or joint brokerage account | USD | No | No |
+| Canada | RRSP or RRIF | RRSPs, spousal RRSPs and RRIFs | CAD, USD | No | No |
+| Canada | TFSA | TFSAs | CAD, USD | No | No |
+| Canada | LIF or LIRA | Locked-in accounts | CAD, USD | No | No |
+| Canada | Margin (non-registered) | Taxable accounts; leave borrowing at None for a cash account | CAD, USD | Yes | Yes |
+
+A US portfolio is built and reported in US dollars from the US-dollar strategies; a Canadian one is reported in Canadian dollars and may hold both. US margin accounts are not modelled yet: a US brokerage account is treated as a cash account.
+
+The type sets these rules and nothing else. Contribution limits, required minimum distributions (US), RRIF and LIF minimums (Canada) and early-withdrawal penalties are not modelled. A workplace plan with a fixed menu of funds cannot hold most of the strategies.
 
 If any holding in your book violates the rules for its account type, the Results screen lists the broken rules by account.
 
-### Multi-account, tax-aware weighting
+### Several accounts, one portfolio
 
-Your portfolio is modelled as a set of pools. Each pool belongs to an account type, and each account type has its own tax treatment of dividends and realised gains. The aggregate result accounts for the drag across all your pools. You can hold strategies in multiple pools and set weights per pool independently.
+Your accounts are grouped into pools: money in the same currency under the same rules. Accounts in one pool hold the same mix, each in proportion to its balance. You can hold a strategy in more than one pool and set its weight in each, and the result is worked out for all your accounts together.
+
+### Taxes, roughly
+
+The Results screen shows your portfolio before tax and, below that, a rough estimate of what is left after it. The rates start at common ones for your country (Ontario's or the US federal ones for 2026, at a middle income). They are yours to change on the Portfolio screen.
+
+| | Canada | United States |
+|---|---|---|
+| Realized gains, taxable account | Half the gain is taxed as income | Strategies that usually hold for a year or less: as income. Longer: the long-term rate |
+| Dividends, taxable account | Canadian strategies: the dividend rate. US strategies: as income | The long-term rate, or as income when the strategy usually holds for 60 days or less |
+| Margin interest | Deducted from income | Not applicable (cash accounts only) |
+| Losses | Set against gains, then carried forward | The same |
+| Tax-free accounts | TFSA: nothing, except the 15% the US withholds from US dividends | Roth: nothing |
+| Money taken out | RRSP, RRIF, LIF, LIRA: all of it is income | Traditional IRA, 401(k), HSA: all of it is income |
+
+A strategy's individual sales are not in the data. The estimate uses how much each strategy sells in a year and how long it usually holds, both measured from its backtest, and counts the sales that putting your portfolio back to its weights causes. Checked against the actual sales of 59 US strategies, the yearly cost of tax on gains averaged 1.9 points estimated and 1.8 actual, and nine in ten were within 0.2 points. Dividends are not recorded per strategy, so they are a yield you can set.
+
+It leaves out tax brackets, state tax and the 3.8% net investment income tax (add them to your rates), alternative minimum tax, benefit clawbacks, wash-sale and superficial-loss rules, and an HSA's tax-free medical withdrawals. Canada may tax very frequent trading as business income, which would be all of the gain and not half. It is a way to compare portfolios. It is not a tax return or tax advice.
+
+The optimizer searches on figures before tax.
 
 ### Finding the right weights
 
@@ -81,7 +110,7 @@ Once you have picked your strategies, the allocation problem remains: what perce
 
 ### Privacy
 
-The app runs entirely on your machine. Python runs in a WebAssembly sandbox (Pyodide). The only outbound calls are to the cupel API to fetch a data release (if you sign in with a cupel account) and to cupel's sign-in page. **Nothing about your balances, account types, holdings, weights, or results is sent anywhere, ever.**
+The app runs entirely on your machine. Python runs in a WebAssembly sandbox (Pyodide). The only outbound calls are to the cupel API to fetch data (if you sign in with a cupel account) and to cupel's sign-in page. **Your balances, account types, weights, tax rates and results are never sent anywhere.** The app downloads the price history of the strategies you hold when you first calculate with them, in files of about 100 strategies each, so cupel can see which files were asked for, but not which strategies in them you hold.
 
 You can run the app with no network connection at all by supplying a local data folder instead of signing in.
 
@@ -113,9 +142,9 @@ A small sample release is included at `sample/` for testing and to show the expe
 
 The Portfolio screen is your book editor. Everything you enter here is stored in a `.cupel-book.json` file on your machine; nothing is sent to a server.
 
-**Accounts and pools.** Add one entry per account (e.g. "RRSP at TD", "TFSA at Questrade", "Non-registered margin"). Assign each a type (RRSP, TFSA, RRIF, LIRA, PRSP, margin, or RESP); the type determines which account-level rules apply and how the Python core models tax drag on that pool.
+**Accounts and pools.** Add one entry per account (e.g. "Roth IRA at Fidelity" and "401(k)", or "RRSP at TD" and "TFSA at Questrade"). Choose your country first if you are not signed in (a signed-in account uses its own), then give each account a type from the table under [Account-type rules](#account-type-rules); the type determines which rules apply.
 
-**The strategy catalogue.** The right panel lists every strategy in the data release — each strategy is a set of holdings (equities, ETFs, or synthetics) with a defined rebalancing rule and a full historical run. Pick any strategy and assign it to an account pool at a weight (e.g., 30% of the TFSA pool in this strategy).
+**The strategy catalogue.** The right panel lists every strategy in the data release — each strategy is a set of holdings (equities, ETFs, or synthetics) with a defined rebalancing rule and a full historical run. Pick any strategy and assign it to an account pool at a weight (e.g., 30% of the money in your IRAs in this strategy).
 
 **Weights.** Within each account you assign percentage weights to strategies. The weights within a pool must sum to 100%. The pool balance is set on the account; the Python core allocates the balance across strategies by weight before evaluating the combined result.
 
@@ -137,7 +166,8 @@ Click **Evaluate** (or it runs automatically after loading a book) to send your 
 | Sortino | Downside-risk-adjusted return; measures growth quality. Higher is better; 1.0 is roughly market-average risk-adjusted performance. A high Sortino means the portfolio compounded efficiently with limited downside drag. |
 | Max drawdown | The worst peak-to-trough loss on record. |
 | Underwater | The number of calendar days spent below the previous peak during the worst drawdown. |
-| Withdrawal rate | The annual percentage of your starting balance you can take out and still, at the median, have money left after 30 years — the primary number for an investor drawing income. The tile shows the 50th-percentile result. |
+| Withdrawal rate | The annual percentage of your starting balance you can take out, rising each year, with no more than the chance of running out you set (5% to start) over the years you set (30 to start) — the primary number for an investor drawing income. |
+| After tax | The growth, withdrawal and final value left after a rough estimate of tax, what the tax was on, and how much each strategy sells in a year. See [Taxes, roughly](#taxes-roughly). |
 | Final balance | Median portfolio value at year 30, as a multiple of the starting balance. |
 
 **Monte Carlo fan.** A chart showing the distribution of 30-year outcomes. The five lines are the 5th, 25th, 50th, 75th, and 95th percentiles. The simulation resamples the portfolio's own historical monthly returns. For an investor in the accumulation phase, the fan shows the range of compounding trajectories: the 50th-percentile line is the median growth path; the 95th is the optimistic case; the 5th is the worst historical sequence of returns. For an investor drawing income, a fan where the 5th-percentile line stays above zero at year 30 means the portfolio has never, historically, produced a sequence of returns that would exhaust the balance at your withdrawal rate; a fan where the 5th-percentile line crosses zero before year 30 means some historical sequences would.
@@ -146,7 +176,7 @@ Click **Evaluate** (or it runs automatically after loading a book) to send your 
 
 **Holdings table.** Per-strategy breakdown showing each strategy's weight, its individual CAGR and Sortino, and its contribution to the combined portfolio's return and risk. Lets you see which strategies are doing the work and which are dragging.
 
-**Rules broken.** If any account holds a strategy that violates that account type's rules (e.g., a short position in a TFSA), the broken rules are listed here by account name.
+**Rules broken.** If any account holds a strategy that violates that account type's rules (e.g., a short position in an IRA or a TFSA), the broken rules are listed here by account name.
 
 ---
 
@@ -161,7 +191,7 @@ It finds the holding weights that best achieve one goal, subject to the constrai
 | Mode | What it maximises |
 |------|------------------|
 | Max CAGR, capped drawdown | Compound annual growth, subject to a maximum-drawdown constraint you set — the primary objective for an investor in the accumulation phase |
-| Max withdrawal | The 50th-percentile sustainable annual withdrawal rate — the primary objective for an investor drawing income |
+| Max withdrawal | The largest annual withdrawal within the chance of running out you set — the primary objective for an investor drawing income |
 | Max Sortino | Risk-adjusted return, penalising downside volatility — useful when growth quality and capital preservation matter as much as raw return |
 | Equal weights | Sets all weights to 1/N within each pool — a neutral sanity baseline to compare the optimised result against |
 
@@ -294,6 +324,8 @@ The release folder can be re-opened at any time from the **Data** screen. Each l
 | `as_of` | string | Data end date (`YYYY-MM-DD`) |
 | `runs` | integer | Number of strategy runs |
 | `parts` | array | Each part: `{ part, sha256, bytes }` |
+
+The daily values are in parts named `equity/<first run>-<last run>.parquet`. Signed in, the app fetches one only when a strategy in it is held. For the after-tax figures, `runs.parquet` gives each run's `turnover` (sold in a year over its average equity), `holding_days` (the median) and `time_in_market` (a share of days); without them those figures are left out.
 
 The schema is validated by `release-schema.json` (JSON Schema 2020-12).
 

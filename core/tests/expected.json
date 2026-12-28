@@ -1,5 +1,94 @@
 {
  "book": {
+  "after_tax": {
+   "cagr": 0.13674207532356442,
+   "drag": 0.00115501186018796,
+   "final": 4502040.331110983,
+   "final_cashed": 3535004.2488316717,
+   "holdings": [
+    {
+     "holding_days": null,
+     "lever": false,
+     "long": true,
+     "name": "Canadian index fund, held",
+     "run": 101,
+     "sleeve": "CAD",
+     "turnover": 0.0
+    },
+    {
+     "holding_days": 60.0,
+     "lever": false,
+     "long": false,
+     "name": "Canadian momentum rotation",
+     "run": 102,
+     "sleeve": "CAD",
+     "turnover": 4.0
+    },
+    {
+     "holding_days": 380.0,
+     "lever": false,
+     "long": true,
+     "name": "Canadian bonds and gold, risk parity",
+     "run": 103,
+     "sleeve": "CAD",
+     "turnover": 1.0
+    },
+    {
+     "holding_days": 25.0,
+     "lever": true,
+     "long": false,
+     "name": "Canadian long/short value",
+     "run": 104,
+     "sleeve": "CAD",
+     "turnover": 6.0
+    },
+    {
+     "holding_days": 60.0,
+     "lever": true,
+     "long": false,
+     "name": "Canadian momentum rotation",
+     "run": 102,
+     "sleeve": "CAD",
+     "turnover": 4.0
+    },
+    {
+     "holding_days": null,
+     "lever": false,
+     "long": true,
+     "name": "US index fund, held",
+     "run": 201,
+     "sleeve": "USD",
+     "turnover": 0.0
+    },
+    {
+     "holding_days": 90.0,
+     "lever": false,
+     "long": false,
+     "name": "US trend following",
+     "run": 202,
+     "sleeve": "USD",
+     "turnover": 3.0
+    }
+   ],
+   "max_drawdown": 0.10563370369459046,
+   "paid": {
+    "dividends": 3330.9465518501815,
+    "gains": 47553.351900743575,
+    "interest": -10992.835394680866,
+    "withheld": 0.0
+   },
+   "rates": {
+    "dividends": 0.0639,
+    "income": 0.2965,
+    "withdrawals": 0.2965,
+    "yield_cad": 0.03,
+    "yield_usd": 0.013
+   },
+   "taken_out": 0.20505245497232405,
+   "withdrawal": 0.06645377493961933,
+   "withdrawal_amount": 38543.189464979216,
+   "years": 15.989048596851472
+  },
   "as_of": "2025-12-31",
   "breaks": [],
   "cagr": 0.13789708718375238,
@@ -867,6 +956,58 @@
   }
  ],
  "us_book": {
+  "after_tax": {
+   "cagr": 0.1357237773898643,
+   "drag": 0.0,
+   "final": 3060681.7154102297,
+   "final_cashed": 2555669.232367542,
+   "holdings": [
+    {
+     "holding_days": null,
+     "lever": false,
+     "long": true,
+     "name": "US index fund, held",
+     "run": 201,
+     "sleeve": "USD",
+     "turnover": 0.0
+    },
+    {
+     "holding_days": 90.0,
+     "lever": false,
+     "long": false,
+     "name": "US trend following",
+     "run": 202,
+     "sleeve": "USD",
+     "turnover": 3.0
+    },
+    {
+     "holding_days": 400.0,
+     "lever": false,
+     "long": true,
+     "name": "US low volatility",
+     "run": 203,
+     "sleeve": "USD",
+     "turnover": 0.8
+    }
+   ],
+   "max_drawdown": 0.24314393138901447,
+   "paid": {
+    "dividends": 0.0,
+    "gains": 0.0,
+    "interest": 0.0,
+    "withheld": 0.0
+   },
+   "rates": {
+    "gains": 0.15,
+    "income": 0.22,
+    "withdrawals": 0.22,
+    "yield_usd": 0.013
+   },
+   "taken_out": 0.165,
+   "withdrawal": 0.05943165371801131,
+   "withdrawal_amount": 23772.661487204525,
+   "years": 15.989048596851472
+  },
   "as_of": "2025-12-31",
   "breaks": [],
   "cagr": 0.1357237773898643,

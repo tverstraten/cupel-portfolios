@@ -9,8 +9,8 @@
  "parts": [
   {
    "part": "runs.parquet",
-   "sha256": "db6aea2e8cb5bde4ed47b1ac2c32ca55dd799fa8f794133d5596104b7ca2bc94",
-   "bytes": 6068
+   "sha256": "f093ceb44af2410e1337c5f9b44ec6bda06306a893f36dfe42cd4750baba0a1e",
+   "bytes": 7111
   },
   {
    "part": "equity/0000101-0000204.parquet",

@@ -7,7 +7,7 @@
 // openFolderSource – calls storeFromFolder then opens the release on the core and fetches the
 //                   catalogue.  Used by Node tests that need the full pipeline in one call.
 
-import { checkManifest, readParts } from "./release.js";
+import { checkManifest, partsOf, readParts } from "./release.js";
 import { releaseFromFolder } from "./flatfile.js";
 
 export async function storeFromFolder(store, fileList) {
@@ -30,6 +30,7 @@ export async function storeFromFolder(store, fileList) {
 export async function openFolderSource(store, core, fileList) {
   const { rel, parquetParts, selfCheckCases } = await storeFromFolder(store, fileList);
   await core.openRelease(rel.manifest, parquetParts);
+  await core.addParts(await partsOf(store, null, rel, (selfCheckCases ?? []).flatMap((c) => c.book.holdings.map((h) => h.run))));
   const catalogue = await core.call("catalogue");
   return { rel, catalogue, selfCheckCases };
 }

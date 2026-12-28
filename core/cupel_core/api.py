@@ -5,7 +5,7 @@ every call is given the book it is about.
 A book, as entered:
     {"country": "CA", "accounts": [{"name", "type", "balance", "usd", "fx_fee"}], "buying_power": 0,
      "collateral": [account names], "margin": "on" | "off" | amount, "rebalance": "M", "years": 30, "ruin": 0.05,
-     "inflation": 0.02, "holdings": [{"run", "sleeve", "lever", "weight"}]}
+     "inflation": 0.02, "tax": {the rates changed from tax.DEFAULTS}, "holdings": [{"run", "sleeve", "lever", "weight"}]}
 """
 import numpy as np
 
@@ -14,6 +14,7 @@ from .accounts import ACCOUNT_TYPES, CURRENCY, account, book_settings, pool_labe
 from .evaluate import book_arrays, evaluate
 from .release import Release
 from .settings import CoreError
+from .tax import DEFAULTS, rates_of
 
 SEED = 20260922            # cupel's builder's (4_book.py SEED): the same starts for the same book
 HELD = 1e-6                # a strategy counts as held at a weight above this share of the capital
@@ -30,6 +31,11 @@ def account_types(country):
     """The country's account types, as a screen lists them."""
     return [{"type": k, "may_lever": v[1], "may_short": v[2], "sleeves": list(v[3]), "note": v[4]}
             for k, v in ACCOUNT_TYPES.items() if v[0] == country]
+
+
+def tax_defaults(country):
+    """The tax rates a book of the country starts with, as a screen shows them."""
+    return dict(DEFAULTS[country])
 
 
 def settings_of(book, rates):
@@ -60,9 +66,10 @@ class Session:
             raise CoreError("no release is open: the data has not been downloaded yet")
         return self.rel
 
-    def open(self, manifest, get_part):
-        """Read and check a release; it becomes the one in hand only if every part verifies."""
-        rel = Release(manifest, get_part)
+    def open(self, manifest, get_part, lazy=False):
+        """Read and check a release; it becomes the one in hand only if every part verifies (`lazy`: a run's days are
+        read, and checked, when a book first holds it)."""
+        rel = Release(manifest, get_part, lazy)
         self.rel = rel
         return {"as_of": rel.as_of, "rating_method": rel.rating_method, "runs": len(rel.runs),
                 "parts": len(manifest["parts"])}
@@ -75,14 +82,16 @@ class Session:
         rel = self._release()
         s, extra = settings_of(book, rel.rates)
         return {"currency": s.ccy, "capital": s.book_cad, "margin_most": extra["margin_cad"],
-                "pools": [{"sleeve": k[0], "lever": k[1], "label": pool_label(k), "share": s.pool_share[k],
+                "pools": [{"sleeve": k[0], "lever": k[1], "label": pool_label(k, s.ccy), "share": s.pool_share[k],
                            "amount": extra["pools"][k]["cad"], "may_short": extra["pools"][k]["may_short"],
                            "accounts": extra["pools"][k]["accounts"]} for k in s.pool_keys]}
 
     def evaluate(self, book, detail=True):
         rel = self._release()
         s, extra = settings_of(book, rel.rates)
-        return evaluate(s, extra, rel, book.get("holdings", []), detail=detail)
+        country = book.get("country", "CA")
+        return evaluate(s, extra, rel, book.get("holdings", []), detail=detail,
+                        tax=(country, rates_of(country, book.get("tax"))))
 
     def optimize(self, book, builder, runs, starts=3, max_dd=None, say=None):
         """The weights of the given strategies that best meet the builder, for the book's accounts: cupel's own
@@ -140,7 +149,7 @@ class Session:
             raise CoreError("none of the strategies given has %d years of its own history" % B.YOUNG_MIN_YEARS)
         for k in s.pool_keys:
             if not any((c["sleeve"], c["lever"]) == k for c in cols):
-                raise CoreError(f"none of the strategies given may be held in the {pool_label(k)} accounts: their "
+                raise CoreError(f"none of the strategies given may be held in the {pool_label(k, s.ccy)} accounts: their "
                                 f"{extra['pools'][k]['cad']:,.2f} {s.ccy} has nothing to hold")
         days, units, pools, mfac = book_arrays(s, rel, cols)
         if builder == "equal":

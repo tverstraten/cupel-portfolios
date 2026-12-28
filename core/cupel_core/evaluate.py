@@ -11,6 +11,7 @@ from . import book as B
 from .accounts import pool_label
 from .settings import CoreError
 from .stats import stats, under_water, worst_fall
+from .tax import after_tax
 
 CASH = "cash"          # the part of a pool that is not invested: held as cash, earning nothing
 QS = (0.05, 0.25, 0.5, 0.75, 0.95)
@@ -31,7 +32,7 @@ def book_arrays(s, rel, holdings, window=None):
     for h in holdings:
         key = (h["sleeve"], bool(h["lever"]))
         if key not in s.pool_keys:
-            raise CoreError(f"the book has no {pool_label(key)} money to hold run {h['run']} in")
+            raise CoreError(f"the book has no {pool_label(key, s.ccy)} money to hold run {h['run']} in")
         run = rel.runs.get(h["run"])
         if run is None:
             raise CoreError(f"run {h['run']} is not in this release (as of {rel.as_of})")
@@ -119,7 +120,7 @@ def breaks(s, extra, rel, holdings, w, pools, book):
         run = rel.runs[h["run"]]
         key = (h["sleeve"], bool(h["lever"]))
         if run.get("shorts") and not extra["pools"][key]["may_short"]:
-            out.append(dict(rule="short", what=f"{run['name']} sells short, and the {pool_label(key)} accounts may not"))
+            out.append(dict(rule="short", what=f"{run['name']} sells short, and the {pool_label(key, s.ccy)} accounts may not"))
         if h["weight"] < 0:
             out.append(dict(rule="negative", what=f"{run['name']} has a weight below zero"))
     lever_over = 0.0
@@ -128,7 +129,7 @@ def breaks(s, extra, rel, holdings, w, pools, book):
         base = s.pool_share[key]
         if held > base + 1e-9:
             if not key[1]:
-                out.append(dict(rule="borrow", what=f"the {pool_label(key)} accounts hold {held / base:.1%} of their "
+                out.append(dict(rule="borrow", what=f"the {pool_label(key, s.ccy)} accounts hold {held / base:.1%} of their "
                                                     f"money: they cannot borrow the {held / base - 1:.1%} above it"))
             else:
                 lever_over += held - base
@@ -154,9 +155,10 @@ def measure(s, units, days, pools, w, mfac, paths=None):
     return book, eq, r, B.withdrawal(s, r, paths)
 
 
-def evaluate(s, extra, rel, holdings, window=None, detail=True):
+def evaluate(s, extra, rel, holdings, window=None, detail=True, tax=None):
     """The book as given: its curve and figures, its withdrawal and its range of futures, what each holding adds,
-    what moving each weight does, and every rule it breaks.
+    what moving each weight does, and every rule it breaks. `tax`: (country, rates), and `after_tax` says what is
+    left once the accounts' taxes are paid (tax.py); every other figure is before tax.
 
     Returns a dict of plain values (lists, numbers, strings): what a screen shows, and what is compared when the
     same book is computed in two places."""
@@ -172,7 +174,7 @@ def evaluate(s, extra, rel, holdings, window=None, detail=True):
     broken += breaks(s, extra, rel, holdings, w, pools, B.Rebalanced(s, units, days, pools, mfac))
     out = {"as_of": rel.as_of, "rating_method": rel.rating_method, "currency": s.ccy, "capital": s.book_cad,
            "first_day": str(days[0]), "last_day": str(days[-1]), "days": int(len(days)),
-           "cash": {pool_label(s.pool_keys[j]): share for j, share in cash.items()},
+           "cash": {pool_label(s.pool_keys[j], s.ccy): share for j, share in cash.items()},
            "joins": joins_of(rel, holdings, days),
            "breaks": broken,
            "labels": ["hindsight experiment: fixed weights replayed over the past, chosen knowing it",
@@ -188,6 +190,8 @@ def evaluate(s, extra, rel, holdings, window=None, detail=True):
                worst_fall=fall, worst_fall_from=fall_from, worst_fall_to=fall_to,
                curve={"days": [str(d) for d in days], "equity": (eq * s.book_cad).tolist()},
                final=float(eq[-1] * s.book_cad))
+    if tax:
+        out["after_tax"] = after_tax(s, extra, rel, *tax, holdings, book, w2, p2, paths if wd is not None else None, cg)
     if wd is None:
         out["withdrawal"] = None
         return out

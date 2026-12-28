@@ -144,7 +144,7 @@ test("the data arrives by itself: nothing is pressed, every part is checked, and
   assert.match(await page.textContent(id("data-line")), /data as of 2025-12-31/);
   // every request for the release carried the app's token, and none before it had one
   const rel = api.requests.filter((r) => r.path.startsWith("/api/v1/releases/"));
-  assert.equal(rel.length, 1 + fixture().manifest.parts.length);
+  assert.equal(rel.length, 1 + fixture().manifest.parts.length);   // the days too: the self-check holds their strategies
   assert.ok(rel.every((r) => r.token));
   // asked again (nobody has to): nothing new to fetch
   const before = api.requests.length;
@@ -424,4 +424,68 @@ test("a release build has no optimizer; a build with it switched on finds the ex
   await p.click(id("tab-book"));
   assert.ok((await p.locator(`${id("holdings")} tbody tr`).count()) >= 4);
   await p.close();
+});
+
+test("an American's portfolio: US account types, US dollars, no margin settings, and results before and after tax", async () => {
+  // a person who lives in the United States signs in to an app of their own
+  const us = await browser.newContext({ locale: "en-US" });
+  const p = await us.newPage();
+  const wrong = [];
+  p.on("pageerror", (e) => wrong.push(String(e)));
+  await p.goto(site.url);
+  await ready(p);
+  const [opened] = await Promise.all([us.waitForEvent("page"), p.click(id("signin-start"))]);
+  await opened.close();
+  await p.waitForSelector(id("signin-check"));
+  api.approve({ email: "american@example.com", country: "US", region: "Vermont" });
+  await p.waitForSelector(id("tab-book"), { timeout: 30000 });
+  await fetched(p);
+  await p.click(id("tab-book"));
+  assert.equal(await p.inputValue(id("book-country")), "US");
+  assert.equal(await p.locator(`${id("book-country")} option`).count(), 1);
+  const enter = async (i, type, balance) => {
+    await p.click(id("acct-add"));
+    await p.selectOption(id(`acct-type-${i}`), type);
+    await p.fill(id(`acct-name-${i}`), type);
+    await p.fill(id(`acct-balance-${i}`), String(balance));
+  };
+  await enter(0, "IRA", 300000);
+  assert.deepEqual(await p.locator(`${id("acct-type-0")} option`).allTextContents(),
+                   ["Traditional IRA, 401(k) or HSA", "Roth IRA or Roth 401(k)", "Taxable brokerage (cash)"]);
+  await enter(1, "ROTH_IRA", 100000);
+  await enter(2, "BROKERAGE", 200000);
+  for (const x of ["acct-usd-0", "acct-collateral-0", "book-buying-power", "book-margin"]) assert.equal(await p.locator(id(x)).count(), 0, x);
+  await p.waitForFunction((sel) => /600,000 USD in all/.test(document.querySelector(sel)?.textContent ?? ""), id("capital"));
+  assert.deepEqual(await p.locator(`${id("pools")} li`).allTextContents(), ["USD: 600,000 USD (100.0% of the total)"]);
+  // only US-dollar strategies are offered, and none that sells short
+  assert.deepEqual(await p.locator(`${id("catalogue")} tbody tr td:nth-child(2)`).allTextContents(), ["USD", "USD", "USD", "USD"]);
+  assert.equal(await p.locator(id("add-204-USD-0")).count(), 0);
+  await p.click(id("add-201-USD-0"));
+  await p.click(id("add-203-USD-0"));
+  await p.fill(id("weight-201-USD-0"), "50");
+  await p.fill(id("weight-203-USD-0"), "40");
+  await p.click(id("tab-results"));
+  await p.click(id("evaluate"));
+  await p.waitForSelector(id("result"), { timeout: 120000 });
+  assert.match(await p.textContent(id("cash")), /USD: 10\.0% of the total is cash/);
+  assert.equal(await p.locator(id("no-breaks")).count(), 1);
+  assert.ok((await raw("fig-withdrawal", p)) > 0.01);
+  assert.doesNotMatch(await p.textContent("main"), /CAD|registered|RRSP|TFSA/);
+  // the brokerage account pays tax along the way; the rates are the person's to change
+  const kept = await raw("tax-fig-cagr", p);
+  assert.ok(kept < (await raw("fig-cagr", p)) && kept > 0);
+  assert.ok((await raw("tax-fig-withdrawal", p)) < (await raw("fig-withdrawal", p)));
+  assert.match(await p.textContent(id("tax-paid")), /Tax on realized gains over 16 years: [\d,]+ USD.*Tax on dividends/);
+  assert.match(await p.textContent(id("tax-holdings")), /US index fund, held0%never sold.*US low volatility80%400 days/);
+  if (process.env.SHOT) await p.screenshot({ path: process.env.SHOT.replace(/\.png$/, "-results.png"), fullPage: true });
+  await p.click(id("tab-book"));
+  assert.equal(await p.inputValue(id("tax-gains")), "15");
+  assert.equal(await p.locator(id("tax-dividends")).count(), 0);                 // Canada's
+  await p.fill(id("tax-gains"), "25");
+  await p.click(id("tab-results"));
+  await p.click(id("evaluate"));
+  await p.waitForFunction(([sel, was]) => Number(document.querySelector(sel)?.dataset.raw) < was, [id("tax-fig-cagr"), kept], { timeout: 120000 });
+  if (process.env.SHOT) { await p.click(id("tab-book")); await p.screenshot({ path: process.env.SHOT, fullPage: true }); }
+  assert.deepEqual(wrong, []);
+  await us.close();
 });

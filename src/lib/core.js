@@ -38,6 +38,12 @@ export function startCore(onProgress = () => {}) {
       release = payload;
       return out;
     },
+    // more parts of the release in hand (release.js partsOf), kept for a restarted worker too
+    async addParts(parts) {
+      await ready;
+      release?.parts.push(...parts);
+      return send("addParts", { parts: [...parts] });
+    },
     stop() {
       worker.terminate();
       for (const p of pending.values()) p.reject(new Error("stopped"));

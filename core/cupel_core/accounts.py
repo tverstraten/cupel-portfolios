@@ -94,6 +94,10 @@ def book_settings(accounts, rates, margin="on", buying_power=0.0, collateral=(),
                "buying_power": buying_power, "collateral": collateral}
 
 
-def pool_label(key):
+def pool_label(key, ccy="CAD"):
+    """A pool's name in what a person reads. `ccy`: the book's currency. A US book (USD) has one kind of pool, and
+    "registered" is a Canadian account's word, so its pool is named by its currency alone."""
     sleeve, lever = key
+    if ccy == "USD" and not lever:
+        return sleeve
     return f"{sleeve} {'margin' if lever else 'registered'}"

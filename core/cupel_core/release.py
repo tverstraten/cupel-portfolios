@@ -10,12 +10,15 @@ data cupel published.
 """
 import hashlib
 import io
+import re
 
 import numpy as np
 
 from .settings import CoreError
 
 FORMAT = 1
+# a part of the runs' days, named by the first and the last run in it
+EQUITY = re.compile(r"^equity/(\d+)-(\d+)\.parquet$")
 
 
 def check_part(manifest, part, data):
@@ -43,13 +46,17 @@ def _days(col):
 
 class Release:
     """One release, held in memory: `runs` ({run_id: what it is}), each run's curve (`curve(run_id)`), `fx` and
-    `rates` (the margin loan's rate by sleeve and month)."""
+    `rates` (the margin loan's rate by sleeve and month).
 
-    def __init__(self, manifest, get_part):
+    `lazy`: a run's days are read when they are first asked for, and only that run's are kept (cupel's release is
+    over 5 GB: more than the app's Python can hold). `get_part` then raises FileNotFoundError for a part that is not
+    here yet. Otherwise every part is read and checked at once."""
+
+    def __init__(self, manifest, get_part, lazy=False):
         if manifest.get("format") != FORMAT:
             raise CoreError(f"this release is format {manifest.get('format')!r}; this version reads format {FORMAT}: "
                             f"a newer version of the application is needed")
-        self.manifest = manifest
+        self.manifest, self._get_part = manifest, get_part
         self.as_of = manifest.get("as_of")
         self.rating_method = manifest.get("rating_method")
         names = [p["part"] for p in manifest["parts"]]
@@ -57,11 +64,18 @@ class Release:
             if need not in names:
                 raise CoreError(f"the release has no part {need!r}")
         read = lambda part: _table(check_part(manifest, part, get_part(part)))  # noqa: E731
-        rows = read("runs.parquet").to_pylist()
+        t = read("runs.parquet")
+        if lazy:                  # the long texts, which nothing here reads
+            t = t.select([c for c in t.column_names if c not in ("rules", "source")])
+        rows = t.to_pylist()
         self.runs = {int(r["run_id"]): r for r in rows}
-        self._curves = {}
+        self._curves, self._later = {}, []
         for part in names:
             if not part.startswith("equity/"):
+                continue
+            span = EQUITY.match(part) if lazy else None
+            if span:
+                self._later.append((int(span[1]), int(span[2]), part))
                 continue
             t = read(part)
             ids = np.asarray(t.column("run_id").to_numpy(zero_copy_only=False))
@@ -73,7 +87,7 @@ class Release:
             for a, b in zip(cut[:-1], cut[1:]):
                 self._curves[int(ids[a])] = (days[a:b], eq[a:b], margin[a:b])
         missing = sorted(set(self.runs) - set(self._curves))
-        if missing:
+        if missing and not self._later:
             raise CoreError(f"the release lists {len(missing)} runs with no equity (the first: {missing[:5]})")
         t = read("fx.parquet")
         self.fx_days = _days(t.column("day"))
@@ -87,8 +101,29 @@ class Release:
     def curve(self, run_id):
         """(days, equity, margin) of a run; raises CoreError for a run the release does not hold."""
         if run_id not in self._curves:
+            self._read_run(run_id)
+        if run_id not in self._curves:
             raise CoreError(f"run {run_id} is not in this release (as of {self.as_of})")
         return self._curves[run_id]
+
+    def _read_run(self, run_id):
+        import pyarrow.compute as pc
+        if run_id not in self.runs:
+            return
+        for lo, hi, part in self._later:
+            if not lo <= run_id <= hi:
+                continue
+            try:
+                data = self._get_part(part)
+            except FileNotFoundError:
+                raise CoreError(f"the days of {self.runs[run_id]['name']} have not been downloaded yet: connect to the "
+                                f"internet and calculate again") from None
+            t = _table(check_part(self.manifest, part, data))
+            t = t.filter(pc.equal(t.column("run_id"), run_id))
+            if t.num_rows:
+                self._curves[run_id] = (_days(t.column("day")),) + tuple(
+                    np.asarray(t.column(c).to_numpy(zero_copy_only=False), dtype=float) for c in ("equity", "margin"))
+                return
 
     def catalogue(self):
         """The runs as rows a screen can list: every field of runs.parquet that is a plain value."""

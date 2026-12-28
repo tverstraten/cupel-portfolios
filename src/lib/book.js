@@ -8,9 +8,14 @@
 export const FILE_KIND = "cupel-book";
 export const FILE_VERSION = 1;
 
+// The country a portfolio starts in before anyone signs in (it can be changed on the screen): the system's own
+export function systemCountry(nav = globalThis.navigator) {
+  return /-US$/i.test(nav?.language ?? "") ? "US" : "CA";
+}
+
 export function newBook(country = "CA") {
   return { name: "", country, accounts: [], buying_power: 0, collateral: [], margin: "off", rebalance: "M",
-           years: 30, ruin: 0.05, inflation: 0.02, holdings: [] };
+           years: 30, ruin: 0.05, inflation: 0.02, tax: {}, holdings: [] };
 }
 
 export const poolKey = (h) => `${h.sleeve}|${h.lever ? 1 : 0}`;
@@ -68,6 +73,7 @@ export function importBook(text) {
   const ok = b && typeof b === "object" && ["CA", "US"].includes(b.country) && Array.isArray(b.accounts) && Array.isArray(b.holdings)
     && b.accounts.every((a) => typeof a.name === "string" && typeof a.type === "string" && num(a.balance))
     && b.holdings.every((h) => Number.isInteger(h.run) && ["CAD", "USD"].includes(h.sleeve) && typeof h.lever === "boolean" && num(h.weight));
-  if (!ok) throw new Error("import.shape");
+  const taxed = b?.tax === undefined || (b.tax && typeof b.tax === "object" && Object.values(b.tax).every(num));
+  if (!ok || !taxed) throw new Error("import.shape");
   return { ...newBook(b.country), ...b };
 }

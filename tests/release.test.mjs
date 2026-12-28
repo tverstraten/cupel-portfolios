@@ -3,13 +3,15 @@
 // hand, and use with no network.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { ReleaseError, inHand, readParts, sha256Hex, update } from "../src/lib/release.js";
+import { ReleaseError, inHand, onDemand, partsOf, readParts, sha256Hex, update } from "../src/lib/release.js";
 import { memoryStore } from "../src/lib/store.js";
 import { fakeApi, fixture } from "./helpers.mjs";
 
-const N = fixture().manifest.parts.length;
+// the parts fetched with the release: all but the strategies' days, which come when a strategy is held
+const N = fixture().manifest.parts.filter((p) => !onDemand(p.part)).length;
+const DAYS = "equity/0000101-0000204.parquet";
 
-test("the first download: every part fetched, checked, and only then the release in hand", async () => {
+test("the first download: every part but the strategies' days fetched, checked, and only then the release in hand", async () => {
   const store = memoryStore(), api = fakeApi(fixture()), seen = [];
   assert.equal(await inHand(store), null);
   const got = await update(store, api, (p) => seen.push(p));
@@ -19,7 +21,9 @@ test("the first download: every part fetched, checked, and only then the release
   const rel = await inHand(store);
   assert.equal(rel.release_id, 1);
   const parts = await readParts(store, rel);
-  for (const p of rel.manifest.parts) assert.equal(await sha256Hex(parts.get(p.part)), p.sha256);
+  assert.equal(parts.size, N);
+  assert.ok(!api.asked.includes(`part:${DAYS}`));
+  for (const p of rel.manifest.parts.filter((x) => !onDemand(x.part))) assert.equal(await sha256Hex(parts.get(p.part)), p.sha256);
 });
 
 test("the same release asked for again downloads nothing", async () => {
@@ -149,4 +153,35 @@ test("what is on disk as the release in hand is held to the same: a changed curr
   const again = await update(store, fakeApi(fixture()));               // fetched again, and nothing outside it touched
   assert.equal(again.changed, true);
   assert.equal(await store.readText("profile.json"), "mine");
+});
+
+test("a strategy's days are fetched when it is held, once, and are here with no network and after an update", async () => {
+  const store = memoryStore(), f1 = fixture(), api = fakeApi(f1);
+  const rel = await update(store, api);
+  api.asked.length = 0;
+  assert.equal((await partsOf(store, api, rel, [999])).size, 0);               // no part holds it
+  await assert.rejects(partsOf(store, null, rel, [101]), ReleaseError);          // signed out, and not here
+  api.corrupt = DAYS;
+  await assert.rejects(partsOf(store, api, rel, [101]), /checksum/);
+  assert.equal(await store.readBytes(`releases/1/${DAYS}`), null);
+  api.corrupt = null;
+  api.asked.length = 0;
+  const got = await partsOf(store, api, rel, [101, 204]);
+  assert.deepEqual([...got.keys()], [DAYS]);
+  assert.deepEqual(api.asked, [`part:${DAYS}`]);
+  assert.equal((await partsOf(store, api, rel, [101], new Set([DAYS]))).size, 0); // the core has it already
+  api.offline = true;
+  assert.equal((await partsOf(store, api, rel, [102])).size, 1);
+  const f2 = fixture();
+  f2.manifest.release_id = 2;
+  const rel2 = await update(store, fakeApi(f2));
+  assert.equal((await partsOf(store, null, rel2, [103])).size, 1);
+});
+
+test("the parts the app does not read are never fetched", async () => {
+  const store = memoryStore(), f = fixture();
+  f.manifest.parts.push({ part: "edge/pairs.parquet", sha256: "0".repeat(64), bytes: 3 }, { part: "mechanism/x.parquet", sha256: "0".repeat(64), bytes: 3 });
+  const api = fakeApi(f);
+  await update(store, api);
+  assert.ok(!api.asked.some((a) => /edge|mechanism/.test(a)));
 });

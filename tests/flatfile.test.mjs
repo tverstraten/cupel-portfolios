@@ -16,7 +16,7 @@ const SAMPLE = path.join(APP, "sample");
 
 // Modules under test (use web APIs — TextDecoder, crypto — available in Node 20+)
 const { releaseFromFolder } = await import(new URL("../src/lib/flatfile.js", import.meta.url).href);
-const { checkManifest, update, readParts } = await import(new URL("../src/lib/release.js", import.meta.url).href);
+const { checkManifest, partsOf, update, readParts } = await import(new URL("../src/lib/release.js", import.meta.url).href);
 const { memoryStore } = await import(new URL("../src/lib/store.js", import.meta.url).href);
 // openFolderSource is the actual function App.jsx imports; the test calls the same exported function.
 const { openFolderSource } = await import(new URL("../src/lib/foldersource.js", import.meta.url).href);
@@ -124,6 +124,7 @@ describe("openFolderSource (src/lib/foldersource.js) — API-path parity", () =>
     const apiRel = await update(apiStore, fakeApi(fix));
     const apiParts = await readParts(apiStore, apiRel);
     core.openRelease(apiRel.manifest, new Map([...apiParts].filter(([k]) => k.endsWith(".parquet"))));
+    core.addParts(await partsOf(apiStore, fakeApi(fix), apiRel, book.holdings.map((h) => h.run)));
     const apiResult = core.call("evaluate", { book });
 
     // Folder path via openFolderSource (the actual App.jsx function)
@@ -172,7 +173,7 @@ describe("update() after a local folder import", () => {
   it("does not short-circuit: contacts the server and returns changed:true", async () => {
     // Use openFolderSource (the actual App.jsx function) to populate the store as a local release
     const store = memoryStore();
-    const stubCore = { openRelease: () => {}, call: () => [] };
+    const stubCore = { openRelease: () => {}, addParts: () => {}, call: () => [] };
     await openFolderSource(store, stubCore, mockFileList(SAMPLE));
 
     const fix = fixture();

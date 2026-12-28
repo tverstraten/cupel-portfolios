@@ -94,6 +94,12 @@ def test_a_changed_part_is_refused_and_the_release_in_hand_is_kept():
     raises(lambda: Session().catalogue(), "no release")
 
 
+def test_a_us_pool_is_not_called_registered():
+    from cupel_core.accounts import pool_label
+    assert pool_label(("USD", False), "USD") == "USD"
+    assert pool_label(("USD", False)) == "USD registered" and pool_label(("CAD", True)) == "CAD margin"
+
+
 def test_account_types_are_the_countrys():
     from cupel_core import api
     from cupel_core.accounts import account
@@ -296,4 +302,95 @@ def test_the_fixture_files_are_what_the_script_makes():
     manifest, parts = make_fixture.build()
     assert make_fixture.same_release(manifest, parts, HERE / "release")
     d = differences(make_fixture.expected(manifest, parts), json.loads((HERE / "expected.json").read_text(encoding="utf-8")))
+    assert not d, d[:3]
+
+
+def taxed(run, accounts=None, country="US", rebalance="none", tax=None, holding="USD", lever=False, **trades):
+    """(the evaluation of one run held whole, what it was) with how the run trades changed."""
+    s, _, _ = load()
+    s.rel.runs[run].update(trades)
+    b = {"country": country, "rebalance": rebalance, "accounts": accounts or [{"name": "a", "type": "BROKERAGE", "balance": 1000}],
+         "tax": {"yield_usd": 0, **(tax or {})}, "holdings": [{"run": run, "sleeve": holding, "lever": lever, "weight": 1.0}]}
+    return s, s.evaluate(b, detail=False)
+
+
+def year_values(r):
+    """The curve's value at the start and on the last day of each calendar year."""
+    d, v = r["curve"]["days"], r["curve"]["equity"]
+    return [v[0]] + [v[i] for i in range(len(d)) if i == len(d) - 1 or d[i + 1][:4] != d[i][:4]]
+
+
+def test_tax_a_strategy_that_never_sells_owes_only_when_it_is_cashed():
+    _, r = taxed(201)
+    a = r["after_tax"]
+    assert abs(a["drag"]) < 1e-12 and a["paid"]["gains"] == 0 and abs(a["final"] - r["final"]) < 1e-6
+    assert abs(a["final_cashed"] - (r["final"] - 0.15 * (r["final"] - 1000))) < 1e-6
+
+
+def test_tax_a_strategy_that_sells_all_the_time_is_taxed_on_each_years_gain_less_past_losses():
+    for days, rate in ((10.0, 0.22), (400.0, 0.15)):
+        _, r = taxed(204 if days < 100 else 202, turnover=1e7, holding_days=days, shorts=False)
+        v, money, carried, paid = year_values(r), 1000.0, 0.0, 0.0
+        for x, y in zip(v, v[1:]):
+            gain = money * (y / x - 1)
+            money += gain
+            carried += gain
+            if carried > 0:
+                money -= carried * rate
+                paid += carried * rate
+                carried = 0.0
+        a = r["after_tax"]
+        assert abs(a["final"] - money) < 0.01 and abs(a["paid"]["gains"] - paid) < 0.01, (a["final"], money, a["paid"], paid)
+        assert a["drag"] > 0
+
+
+def test_tax_dividends_are_taxed_at_the_accounts_countrys_rate():
+    # no gain is realized: only the dividends' tax is paid. In Canada a US dividend is income, a Canadian one is not
+    margin = [{"name": "m", "type": "MARGIN", "balance": 1000}]
+    out = {}
+    for run, sleeve, usd in ((101, "CAD", 0), (201, "USD", 1000)):
+        _, r = taxed(run, [dict(margin[0], usd=usd)], "CA", holding=sleeve, lever=True, tax={"yield_cad": 0.02, "yield_usd": 0.02})
+        a = r["after_tax"]
+        out[sleeve] = a["drag"] / (1 + r["cagr"])
+    # to 5%: a dividend is a share of the money at the month's start, and its tax is paid at the year's end
+    assert abs(out["CAD"] / (0.02 * 0.0639) - 1) < 0.05 and abs(out["USD"] / (0.02 * 0.2965) - 1) < 0.05, out
+
+
+def test_tax_by_account():
+    both = lambda kind, country, **k: taxed(201, [dict({"name": "a", "type": kind, "balance": 1000}, **k)], country,  # noqa: E731
+                                            tax={"yield_usd": 0.02}, turnover=5.0, holding_days=20.0)[1]
+    for kind, country, k, out in (("IRA", "US", {}, 0.22), ("ROTH_IRA", "US", {}, 0.0), ("RRSP", "CA", {"usd": 1000}, 0.2965)):
+        r = both(kind, country, **k)
+        a = r["after_tax"]
+        assert abs(a["drag"]) < 1e-12 and abs(a["final_cashed"] / a["final"] - (1 - out)) < 1e-12, kind
+        assert abs(a["withdrawal"] - r["withdrawal"] * (1 - out)) < 1e-12, kind
+    r = both("TFSA", "CA", usd=1000)
+    a = r["after_tax"]
+    assert abs(a["drag"] / (1 + r["cagr"]) / (0.02 * 0.15) - 1) < 0.05 and a["final_cashed"] == a["final"] and a["paid"]["withheld"] > 0
+
+
+def test_tax_rates_are_checked_and_data_that_cannot_say_is_said():
+    s, _, _ = load()
+    raises(lambda: s.evaluate(dict(book(), tax={"income": 1.2})), "tax rate")
+    assert s.evaluate(dict(book(), tax={"gains": 0.1}))["after_tax"]["rates"].get("gains") is None    # the US's rate, in a Canadian book
+    del s.rel.runs[101]["turnover"]
+    assert s.evaluate(book())["after_tax"] == {"missing": ["Canadian index fund, held"]}
+
+
+def test_a_release_opened_lazily_gives_the_same_figures_and_says_what_is_not_here():
+    from cupel_core.api import Session
+    s, manifest, _ = load()
+    asked, here = [], set()
+
+    def part(p):
+        asked.append(p)
+        if p.startswith("equity/") and p not in here:
+            raise FileNotFoundError(p)
+        return (HERE / "release" / p).read_bytes()
+    lazy = Session()
+    lazy.open(manifest, part, lazy=True)
+    assert not any(p.startswith("equity/") for p in asked) and "rules" not in lazy.catalogue()[0]
+    raises(lambda: lazy.evaluate(book()), "have not been downloaded")
+    here.add("equity/0000101-0000204.parquet")
+    d = differences(lazy.evaluate(book()), s.evaluate(book()))
     assert not d, d[:3]

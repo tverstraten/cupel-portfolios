@@ -32,8 +32,18 @@ test("a release with a changed part is refused, and a good one is read", () => {
   const flipped = new Uint8Array(bad.get(eq));
   flipped[500] ^= 1;
   bad.set(eq, flipped);
-  assert.throws(() => core.openRelease(manifest, bad), /checksum/);
+  const bent = new Map(data), fx = new Uint8Array(bent.get("fx.parquet"));
+  fx[100] ^= 1;
+  bent.set("fx.parquet", fx);
+  assert.throws(() => core.openRelease(manifest, bent), /checksum/);
   assert.throws(() => core.call("catalogue"), /no release is open/);        // the refused one did not become the one in hand
+  // a strategy's days are read, and so checked, when a book first holds it
+  core.openRelease(manifest, bad);
+  assert.throws(() => core.call("evaluate", { book: BOOK }), /checksum/);
+  core.openRelease(manifest, new Map([...data].filter(([k]) => k !== eq)));
+  assert.throws(() => core.call("evaluate", { book: BOOK }), /have not been downloaded/);
+  core.addParts(new Map([[eq, data.get(eq)]]));
+  assert.ok(near(core.call("evaluate", { book: BOOK, detail: false }).cagr, EXPECTED.book.cagr));
   const opened = core.openRelease(manifest, data);
   assert.equal(opened.runs, 8);
   assert.equal(opened.as_of, manifest.as_of);

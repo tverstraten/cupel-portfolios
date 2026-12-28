@@ -13,7 +13,7 @@ import json, math, sys
 sys.path.insert(0, "/core")
 import numpy, scipy, pyarrow
 from cupel_core import __version__ as CORE_VERSION
-from cupel_core.api import BUILDERS, Session, account_types
+from cupel_core.api import BUILDERS, Session, account_types, tax_defaults
 from cupel_core.settings import CoreError
 
 _session = Session()
@@ -37,7 +37,7 @@ def _clean(x):
 
 
 def _open(a):
-    return _session.open(a["manifest"], lambda part: open("/release/" + a["dir"] + "/" + part, "rb").read())
+    return _session.open(a["manifest"], lambda part: open("/release/" + a["dir"] + "/" + part, "rb").read(), lazy=True)
 
 
 CALLS = {
@@ -46,6 +46,7 @@ CALLS = {
     "open": _open,
     "catalogue": lambda a: _session.catalogue(),
     "account_types": lambda a: account_types(a["country"]),
+    "tax_defaults": lambda a: tax_defaults(a["country"]),
     "builders": lambda a: BUILDERS,
     "pools": lambda a: _session.pools(a["book"]),
     "evaluate": lambda a: _session.evaluate(a["book"], detail=a.get("detail", True)),
@@ -79,6 +80,13 @@ export async function createCore({ loadPyodide, indexURL, coreFiles, onProgress 
     return out.value;
   };
   let opened = 0;
+  const put = (dir, parts) => {
+    for (const [name, bytes] of parts instanceof Map ? parts : Object.entries(parts)) {
+      const at = `/release/${dir}/${name}`;
+      py.FS.mkdirTree(at.slice(0, at.lastIndexOf("/")));
+      py.FS.writeFile(at, bytes);
+    }
+  };
   return {
     seconds: (Date.now() - t0) / 1000,
     call,
@@ -86,13 +94,11 @@ export async function createCore({ loadPyodide, indexURL, coreFiles, onProgress 
     // one; a release that fails is refused and the one in hand stays.
     openRelease(manifest, parts) {
       const dir = `r${++opened}`;
-      for (const [name, bytes] of parts instanceof Map ? parts : Object.entries(parts)) {
-        const at = `/release/${dir}/${name}`;
-        py.FS.mkdirTree(at.slice(0, at.lastIndexOf("/")));
-        py.FS.writeFile(at, bytes);
-      }
+      put(dir, parts);
       return call("open", { manifest, dir });
     },
+    // more parts of the release opened last: the days of strategies a book has come to hold
+    addParts(parts) { put(`r${opened}`, parts); return true; },
   };
 }
 

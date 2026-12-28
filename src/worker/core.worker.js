@@ -32,6 +32,7 @@ self.onmessage = async ({ data }) => {
     let value;
     if (name === "start") value = await start(payload);
     else if (name === "openRelease") value = core.openRelease(payload.manifest, new Map(payload.parts));
+    else if (name === "addParts") value = core.addParts(new Map(payload.parts));
     else value = core.call(name, payload);
     self.postMessage({ id, ok: true, value });
   } catch (e) {

@@ -32,6 +32,9 @@ RUNS = [(101, "CAD", "Canadian index fund, held", 0.00030, 0.009, False, 0),
         (202, "USD", "US trend following", 0.00030, 0.007, False, 0),
         (203, "USD", "US low volatility", 0.00028, 0.006, False, 60),
         (204, "USD", "US long/short momentum", 0.00022, 0.008, True, 0)]
+# how each trades: (sold in a year over its equity, the median days held, the share of days it held something)
+TRADES = {101: (0.0, None, 1.0), 102: (4.0, 60.0, 0.9), 103: (1.0, 380.0, 1.0), 104: (6.0, 25.0, 1.0),
+          201: (0.0, None, 1.0), 202: (3.0, 90.0, 0.7), 203: (0.8, 400.0, 1.0), 204: (8.0, 20.0, 1.0)}
 FIRST, LAST = "2010-01-04", "2025-12-31"
 
 # the books the tests evaluate; BOOK is a Canadian household with a margin account, US a household in the US
@@ -90,6 +93,7 @@ def data_parts():
                          source="synthetic: core/tests/make_fixture.py", rules="# synthetic", published=None,
                          evidence_from=None, is_anchor=True, finished_at="2026-10-05T00:00:00+00:00",
                          grade="C", evidence_status="inconclusive", fidelity="B", oos_years=0.0, shorts=shorts,
+                         turnover=TRADES[rid][0], holding_days=TRADES[rid][1], time_in_market=TRADES[rid][2],
                          crypto=False, first_day=str(d[0]), last_day=str(d[-1]),
                          cagr=float((eq[-1] / eq[0]) ** (365.25 / (d[-1] - d[0]).astype(int)) - 1)))
         eq_rows["run_id"] += [rid] * len(d)

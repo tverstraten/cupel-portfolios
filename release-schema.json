@@ -111,6 +111,18 @@
         "evidence_status": {
           "type": "string",
           "description": "Evidence status label shown in the catalogue, e.g. 'conclusive', 'inconclusive' (utf8; optional)."
+        },
+        "turnover": {
+          "type": "number",
+          "description": "The lesser of all the run bought and all it sold, a year, over its average equity (float64; optional: without it no after-tax figures)."
+        },
+        "holding_days": {
+          "type": ["number", "null"],
+          "description": "The median calendar days a closed position was held (float64; optional; null when none was closed)."
+        },
+        "time_in_market": {
+          "type": ["number", "null"],
+          "description": "The share of days it held something (float64; optional)."
         }
       },
       "required": ["run_id", "name", "sleeve", "cagr"]

@@ -46,3 +46,8 @@ test("a file that is not a book is refused, with a message the app has in both l
     assert.ok(STRINGS.en[key] && STRINGS.fr[key]);
   }
 });
+
+test("a portfolio starts in the system's own country: the United States for en-US, else Canada", async () => {
+  const { systemCountry } = await import("../src/lib/book.js");
+  assert.deepEqual(["en-US", "en-CA", "fr-CA", undefined].map((language) => systemCountry({ language })), ["US", "CA", "CA", "CA"]);
+});
