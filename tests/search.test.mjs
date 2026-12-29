@@ -46,6 +46,7 @@ test("sorting, with what has no value last either way", () => {
   assert.deepEqual(ids({ sort: "grade", dir: "desc" }), [1, 2, 3]);
   assert.deepEqual(ids({ sort: "grade", dir: "asc" }), [1, 2, 3]);            // C comes before B-
   assert.deepEqual(ids({ sort: "name", dir: "desc" }), [2, 3, 1]);
+  assert.deepEqual(ids({ sort: "sleeve", dir: "asc" }), [1, 3, 2]);
   assert.deepEqual(ids({ sort: "id", dir: "desc" }), [3, 2, 1]);
 });
 

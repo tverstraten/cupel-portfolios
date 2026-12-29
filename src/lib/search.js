@@ -78,9 +78,11 @@ export const asked = (look) => !!look.q.trim() || Object.values(look.checks).som
 
 // what a backtest is sorted by
 const STEPS = ["A+++", "A++", "A+", "A", "B+", "B", "B-", "C+", "C", "C new", "C-", "D"];
+// a grade as a number, the best the largest; null for none
+export const gradeRank = (grade) => { const i = STEPS.indexOf(grade); return i < 0 ? null : STEPS.length - i; };
 const SORTS = {
-  id: null, name: null,
-  grade: (r) => { const i = STEPS.indexOf(r.evidence ?? r.grade); return i < 0 ? null : STEPS.length - i; },
+  id: null, name: null, sleeve: (r) => r.sleeve,
+  grade: (r) => gradeRank(r.evidence ?? r.grade),
   evidence: (r) => r.evidence_status, source: (r) => r.source,
 };
 

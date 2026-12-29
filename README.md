@@ -188,6 +188,10 @@ The Portfolio screen is your book editor. Everything you enter here is stored in
 
 Press **Work it out** to send your portfolio configuration to the Python core. The core runs entirely on your machine; results appear in seconds.
 
+A portfolio made for the largest withdrawal, by **Choose strategies for me** or **Set the amounts for me**, leads with its **Annual withdrawal** in money, before and after tax.
+
+Press a column's heading to sort a table by it, and again to turn it round. Every table in the app does this.
+
 **Summary tiles**
 
 | Metric | What it tells you |

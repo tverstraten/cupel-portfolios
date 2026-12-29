@@ -33,6 +33,7 @@ th { font-size: 12px; color: var(--muted); font-weight: 600; }
 td input[type="number"] { width: 110px; }
 .tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 10px; margin: 12px 0; }
 .tile { border: 1px solid var(--border); border-radius: 10px; padding: 10px 12px; }
+.tile.main { grid-column: 1 / -1; border: 2px solid var(--highlight); } .tile.main .tv { font-size: 34px; } .tile.main .ts { font-size: 13px; }
 .tl { font-size: 12px; color: var(--muted); } .tv { font-size: 20px; font-weight: 650; color: var(--strong); } .ts { font-size: 12px; color: var(--muted); }
 .shares { width: 100%; height: 60px; display: block; border-radius: 4px; } .part-traded { fill: #2f8f86; background: #2f8f86; }
 .part-simulated { fill: #d99a2b; background: #d99a2b; } .part-filled { fill: var(--border); background: var(--border); }
@@ -68,7 +69,7 @@ th[data-tip] { text-decoration: underline dotted; text-underline-offset: 3px; }
 .checks > div { position: absolute; z-index: 5; min-width: 220px; max-height: 280px; overflow: auto; padding: 8px 10px; border: 1px solid var(--border); border-radius: 8px; background: #fff; box-shadow: 0 6px 20px rgb(0 0 0 / 15%); }
 .checks > div label { display: flex; flex-direction: row; align-items: center; gap: 7px; padding: 3px 0; color: var(--body); } .checks input { width: auto; }
 .pager { align-items: center; } .pager label { flex-direction: row; align-items: center; gap: 6px; }
-button.sort, button.link { background: none; border: 0; padding: 0; color: inherit; font: inherit; text-align: inherit; cursor: pointer; } button.link { text-decoration: underline; } button.sort { white-space: nowrap; }
+button.sort, button.link { background: none; border: 0; padding: 0; color: inherit; font: inherit; text-align: inherit; cursor: pointer; } button.link { text-decoration: underline; } button.sort { white-space: inherit; }
 .fitted td.name { min-width: 260px; } .fitted td.source { min-width: 200px; max-width: 260px; overflow-wrap: anywhere; font-size: 12px; } .fitted td { vertical-align: top; } .fitted td > div { white-space: nowrap; } .rule { max-width: 520px; max-height: 160px; overflow: auto; white-space: pre-wrap; font-size: 12px; }
 .fitted { box-sizing: border-box; overflow: auto; border: 1px solid var(--border); border-radius: 10px; margin: 8px 0; }
 .fitted table { margin: 0; border-collapse: separate; border-spacing: 0; } .fitted th { position: sticky; top: 0; background: var(--panel); }

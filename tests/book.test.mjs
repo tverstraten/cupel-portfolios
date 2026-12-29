@@ -23,6 +23,10 @@ test("a holding is set, replaced and removed; holdings of money that is gone are
   b = setHolding(b, 101, "CAD", false, 0.3);
   assert.deepEqual(b.holdings, [{ run: 101, sleeve: "CAD", lever: false, weight: 0.3 }]);
   assert.deepEqual(setHolding(b, 101, "CAD", false, 0).holdings, []);
+  // one already held keeps its place, and the others are the same objects
+  const two = setHolding(b, 102, "CAD", false, 0.1), again = setHolding(two, 101, "CAD", false, 0.4);
+  assert.deepEqual(again.holdings.map((h) => [h.run, h.weight]), [[101, 0.4], [102, 0.1]]);
+  assert.equal(again.holdings[1], two.holdings[1]);
   const noMargin = { ...POOLS, pools: POOLS.pools.filter((p) => !p.lever) };
   const fit = fitToPools(BOOK, noMargin);
   assert.equal(fit.gone.length, 2);

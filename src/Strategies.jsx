@@ -48,7 +48,7 @@ export function Strategies({ t, f, core, book, setBook, pools, catalogue, releas
            value={look.ranges[`${key}_${end}`] ?? ""} onChange={(e) => ask({ ranges: { ...look.ranges, [`${key}_${end}`]: e.target.value } })} data-testid={`cat-${key}-${end}`} />));
   const word = (key) => (v) => (v === "none" ? t("cat.unrated") : key === "grade" ? v : t(`cat.v.${wordOf(v)}`));
   const sort = (key, cls) => {
-    const on = look.sort === key, dir = on && look.dir === "desc" ? "asc" : on ? "desc" : key === "name" || key === "source" ? "asc" : "desc";
+    const on = look.sort === key, dir = on && look.dir === "desc" ? "asc" : on ? "desc" : ["name", "source", "sleeve"].includes(key) ? "asc" : "desc";
     return <th key={key} className={cls} data-tip={t(`tip.cat.col.${key}`)} aria-sort={on ? (look.dir === "asc" ? "ascending" : "descending") : undefined}>
       <button className="sort" data-tip={t(`tip.cat.col.${key}`)} onClick={() => ask({ sort: key, dir })} data-testid={`cat-sort-${key}`}>{t(`cat.col.${key}`)}{on ? (look.dir === "asc" ? " ▲" : " ▼") : ""}</button></th>;
   };
@@ -96,7 +96,7 @@ export function Strategies({ t, f, core, book, setBook, pools, catalogue, releas
       </div>
       {!at.total ? <p className="mute">{t("cat.none")}</p> : (
         <Fitted data-testid="catalogue-box"><table data-testid="catalogue">
-          <thead><tr>{sort("name")}<th data-tip={t("tip.cat.sleeve")}>{t("cat.sleeve")}</th><th />{sort("grade")}{sort("evidence")}
+          <thead><tr>{sort("name")}{sort("sleeve")}<th />{sort("grade")}{sort("evidence")}
             {figures.map(([k]) => sort(k, "n"))}{sort("source")}<th data-tip={t("tip.cat.rule")}>{t("cat.rule")}</th>{sort("id", "n")}</tr></thead>
           <tbody>
             {at.rows.map((s) => (

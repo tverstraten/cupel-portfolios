@@ -537,9 +537,71 @@ test("all in Canadian dollars: a portfolio built converts some to US dollars, sa
   assert.match(await p.textContent(id("convert-todo")), /CAD in RRSP/);
   if (process.env.SHOT) await p.screenshot({ path: process.env.SHOT.replace(/\.png$/, "-convert.png"), fullPage: true });
   for (const x of await p.locator(`${id("pool-totals")} li`).allTextContents()) assert.match(x, /100\.0% of its money/);
-  await p.click(id("tab-results"));
+  // every heading with words sorts its table, and pressed again turns it round (the strategies' Rule is only buttons)
+  const cells = (table, n) => p.locator(`${id(table)} tbody tr td:nth-child(${n})`).allTextContents();
+  const sortAll = async () => {
+    const seen = [];
+    for (const table of await p.locator("main table").all()) {
+      const name = await table.getAttribute("data-testid"), rows = await table.locator("tbody tr").count();
+      const plain = await table.locator("thead th").evaluateAll((ths) => ths.filter((h) => h.textContent && !h.querySelector("button.sort")).map((h) => h.textContent));
+      assert.deepEqual(plain, name === "catalogue" ? ["Rule"] : [], name);
+      const heads = table.locator("button.sort");
+      for (let i = 0; i < await heads.count(); i++) {
+        const said = [];
+        for (let k = 0; k < 2; k++) { await heads.nth(i).click(); said.push(await table.locator("th[aria-sort]").getAttribute("aria-sort")); }
+        assert.deepEqual(said.sort(), ["ascending", "descending"], `${name} ${i}`);
+      }
+      assert.equal(await table.locator("tbody tr").count(), rows, name);
+      seen.push(name);
+    }
+    return seen;
+  };
+  assert.deepEqual(await sortAll(), ["accounts", "holdings", "catalogue"]);
+  const weights = () => p.locator(`${id("holdings")} tbody input`).evaluateAll((all) => all.map((x) => Number(x.value)));
+  await p.click(id("holdings-sort-name"));
+  await p.click(id("holdings-sort-weight"));
+  const from = await weights();
+  assert.deepEqual(from, [...from].sort((a, b) => b - a));
+  // a weight typed does not move its row from under the hands
+  const names = await cells("holdings", 1), was = await p.locator(`${id("holdings")} tbody input`).first().inputValue();
+  await p.locator(`${id("holdings")} tbody input`).first().fill("1");
+  assert.deepEqual(await cells("holdings", 1), names);
+  await p.locator(`${id("holdings")} tbody input`).first().fill(was);
+  // made to pay the most: the results lead with what it pays a year, in money
+  await p.click(id("auto-build"));
+  await p.waitForSelector(id("auto-built"), { timeout: 300000 });
+  await p.waitForFunction((sel) => !document.querySelector(sel), id("stop"), { timeout: 120000 });
+  await p.click(id("auto-results"));
   assert.equal(await p.locator(id("no-breaks")).count(), 1);
+  const main = p.locator(`${id("result")} .tiles > .tile`).first();
+  assert.equal(await main.getAttribute("class"), "tile main");
+  assert.match(await main.textContent(), /^Annual withdrawal[\d,]+ CAD\d+\.\d\d% of what you start with.*About [\d,]+ CAD a year after tax$/);
+  const amount = Number((await main.locator(".tv").textContent()).replace(/[^\d]/g, ""));
+  assert.ok(Math.abs(amount - 400000 * await raw("fig-withdrawal", p)) < 1, String(amount));
+  if (process.env.SHOT) await p.screenshot({ path: process.env.SHOT.replace(/\.png$/, "-annual.png"), fullPage: true });
+  const seen = await sortAll();
+  for (const x of ["tax-holdings", "strategy-figures", "contribution", "result-holdings"]) assert.ok(seen.includes(x), `${x} in ${seen}`);
+  await p.click(id("contribution-sort-name"));
+  await p.click(id("strategy-figures-sort-cagr"));
+  const grew = (await cells("strategy-figures", 6)).map((x) => parseFloat(x));
+  assert.deepEqual(grew, [...grew].sort((a, b) => b - a));
+  const words = await cells("contribution", 1);
+  assert.deepEqual(words, [...words].sort((a, b) => a.localeCompare(b)));
+  // made for growth, it does not
   await p.click(id("tab-book"));
+  await p.selectOption(id("auto-aim"), "cagr_dd");
+  await p.click(id("auto-build"));
+  await p.waitForFunction((sel) => !document.querySelector(sel), id("stop"), { timeout: 300000 });
+  await p.click(id("auto-results"));
+  assert.equal(await p.locator(".tile.main").count(), 0);
+  assert.ok((await raw("fig-withdrawal", p)) > 0);
+  await p.click(id("tab-book"));
+  await p.setInputFiles(id("book-file"), { name: "b.json", mimeType: "application/json", buffer: Buffer.from(JSON.stringify({ kind: "cupel-book", version: 1, book: {
+    country: "CA", accounts: [{ name: "RRSP", type: "RRSP", balance: 400000, usd: 0, convert: 40000 }], holdings: [{ run: 101, sleeve: "CAD", lever: false, weight: 0.9 }] } })) });
+  await p.waitForFunction((sel) => document.querySelectorAll(sel).length === 1, `${id("holdings")} tbody tr`);
+  await p.click(id("auto-build"));
+  await p.waitForSelector(id("auto-built"), { timeout: 300000 });
+  await p.waitForFunction((sel) => !document.querySelector(sel), id("stop"), { timeout: 120000 });
   await p.click(id("auto-undo"));
   await p.waitForFunction((sel) => document.querySelector(sel).value === "40000", id("acct-convert-0"));
   // an account that may not convert is left as it is

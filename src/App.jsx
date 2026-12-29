@@ -13,10 +13,12 @@ import { storeFromFolder } from "./lib/foldersource.js";
 import { API, DONATION_URL, OPTIMIZER, SITE } from "./lib/flags.js";
 import { candidatesOf, inHand, partsOf, readParts, update } from "./lib/release.js";
 import { fileName, saveFile } from "./lib/savefile.js";
+import { gradeRank } from "./lib/search.js";
 import { inTauri, openStore } from "./lib/store.js";
 import { LANGUAGES, formats, systemLanguage, translator } from "./lib/strings.js";
 import { falls, Fan, Line, Shares } from "./Charts.jsx";
 import { Btn, Flyover } from "./Flyover.jsx";
+import { Sorted } from "./Sorted.jsx";
 import { Strategies } from "./Strategies.jsx";
 import { Splash, Working } from "./Working.jsx";
 
@@ -285,7 +287,7 @@ export default function App() {
       const got = await core.current.call("build", { book, builder });
       if (latest.current !== from) return setNotice(t("auto.changed"));
       if (!got.feasible) return setNotice(t("auto.none"));
-      const next = { ...convertBook(book, got.convert), holdings: got.holdings }, of = JSON.stringify(next);
+      const next = { ...convertBook(book, got.convert), holdings: got.holdings, aim: builder }, of = JSON.stringify(next);
       setBook(next);
       setBuilt({ n: new Set(got.holdings.map((h) => h.run)).size, before: book, of });
       await bring(release, got.holdings.map((h) => h.run), (p) => work.step("figures", p.done, p.total * 2));
@@ -496,7 +498,8 @@ function Book({ t, f, core, book, setBook, pools, poolsError, catalogue, names, 
   const collateral = (name, on) => setBook({ ...book, collateral: on ? [...new Set([...book.collateral, name])] : book.collateral.filter((c) => c !== name) });
   const totals = pools ? poolTotals(book, pools) : {};
   // the borrowing settings are shown only where an account type may borrow: none of the United States' may
-  const mayBorrow = types.some((x) => x.may_lever);
+  const mayBorrow = types.some((x) => x.may_lever), inCanada = book.country === "CA";
+  const poolOf = (h) => pools?.pools.find((x) => poolKey(x) === poolKey(h));
 
   const save = async () => {
     setNotice(null);
@@ -530,11 +533,16 @@ function Book({ t, f, core, book, setBook, pools, poolsError, catalogue, names, 
 
       <h3 data-tip={t("tip.accounts")}>{t("book.accounts")}</h3>
       <p className="mute">{t(`book.accounts.intro.${book.country}`)}</p>
-      <table data-testid="accounts">
-        <thead><tr><th data-tip={t("tip.acct.name")}>{t("acct.name")}</th><th data-tip={t("tip.acct.type")}>{t("acct.type")}</th><th data-tip={t("tip.acct.balance")}>{t("acct.balance", { ccy })}</th>
-          {book.country === "CA" && <th data-tip={t("tip.acct.usd")}>{t("acct.usd", { ccy })}</th>}{book.country === "CA" && <th data-tip={t("tip.acct.may")}>{t("acct.may")}</th>}{book.country === "CA" && <th data-tip={t("tip.acct.convert")}>{t("acct.convert", { ccy })}</th>}{mayBorrow && <th data-tip={t("tip.acct.collateral")}>{t("acct.collateral")}</th>}<th /></tr></thead>
-        <tbody>
-          {book.accounts.map((a, i) => (
+      <Sorted testid="accounts" rows={book.accounts} cols={[
+        { key: "name", label: t("acct.name"), tip: t("tip.acct.name"), of: (a) => a.name },
+        { key: "type", label: t("acct.type"), tip: t("tip.acct.type"), of: (a) => (types.some((x) => x.type === a.type) ? t(`type.${a.type}`) : null) },
+        { key: "balance", label: t("acct.balance", { ccy }), tip: t("tip.acct.balance"), of: (a) => a.balance },
+        inCanada && { key: "usd", label: t("acct.usd", { ccy }), tip: t("tip.acct.usd"), of: (a) => a.usd ?? 0 },
+        inCanada && { key: "may", label: t("acct.may"), tip: t("tip.acct.may"), of: (a) => (MAY_CONVERT.includes(a.type) ? Number(a.may_convert !== false) : null) },
+        inCanada && { key: "convert", label: t("acct.convert", { ccy }), tip: t("tip.acct.convert"), of: (a) => (convertible[a.name] > 0 ? a.convert ?? 0 : null) },
+        mayBorrow && { key: "collateral", label: t("acct.collateral"), tip: t("tip.acct.collateral"), of: (a) => Number(book.collateral.includes(a.name)) },
+        { key: "remove" }]}>
+          {(a, i) => (
             <tr key={i}>
               <td><AccountName name={a.name} rename={(n) => setBook(renameAccount(book, i, n))} data-testid={`acct-name-${i}`} /></td>
               <td><select value={a.type} onChange={(e) => acct(i, { type: e.target.value })} data-testid={`acct-type-${i}`}>
@@ -547,9 +555,8 @@ function Book({ t, f, core, book, setBook, pools, poolsError, catalogue, names, 
               {mayBorrow && <td><input type="checkbox" checked={book.collateral.includes(a.name)} onChange={(e) => collateral(a.name, e.target.checked)} data-testid={`acct-collateral-${i}`} /></td>}
               <td><button data-tip={t("tip.acct.remove")} onClick={() => dropAcct(i)}>{t("acct.remove")}</button></td>
             </tr>
-          ))}
-        </tbody>
-      </table>
+          )}
+      </Sorted>
       <Btn tip={t("tip.acct.add")} onClick={addAcct} disabled={!types.length} data-testid="acct-add">{t("acct.add")}</Btn>
 
       <div className="row settings">
@@ -597,23 +604,20 @@ function Book({ t, f, core, book, setBook, pools, poolsError, catalogue, names, 
 
           <h3 data-tip={t("tip.holdings")}>{t("book.holdings")}</h3>
           {!book.holdings.length ? <p className="mute">{t("book.holdings.none")}</p> : (
-            <table data-testid="holdings">
-              <thead><tr><th data-tip={t("tip.hold.strategy")}>{t("hold.strategy")}</th><th data-tip={t("tip.hold.pool")}>{t("hold.pool")}</th><th data-tip={t("tip.hold.weight")}>{t("hold.weight")}</th><th /></tr></thead>
-              <tbody>
-                {book.holdings.map((h) => {
-                  const p = pools.pools.find((x) => poolKey(x) === poolKey(h));
-                  return (
+            <Sorted testid="holdings" rows={book.holdings} cols={[
+              { key: "name", label: t("hold.strategy"), tip: t("tip.hold.strategy"), of: (h) => String(names.get(h.run)?.name ?? h.run) },
+              { key: "pool", label: t("hold.pool"), tip: t("tip.hold.pool"), of: (h) => poolOf(h)?.label },
+              { key: "weight", label: t("hold.weight"), tip: t("tip.hold.weight"), of: (h) => toPool(h, pools) }, { key: "remove" }]}>
+                {(h) => (
                     <tr key={`${h.run}-${poolKey(h)}`}>
-                      <td>{names.get(h.run)?.name ?? h.run}</td><td>{p?.label}</td>
+                      <td>{names.get(h.run)?.name ?? h.run}</td><td>{poolOf(h)?.label}</td>
                       <td><input type="number" min="0" step="1" value={Math.round(toPool(h, pools) * 10000) / 100}
                                  onChange={(e) => setBook(setHolding(book, h.run, h.sleeve, h.lever, fromPool(Number(e.target.value) / 100, h.sleeve, h.lever, pools)))}
                                  data-testid={`weight-${h.run}-${h.sleeve}-${h.lever ? 1 : 0}`} /></td>
                       <td><button data-tip={t("tip.hold.remove")} onClick={() => setBook(setHolding(book, h.run, h.sleeve, h.lever, 0))}>{t("hold.remove")}</button></td>
                     </tr>
-                  );
-                })}
-              </tbody>
-            </table>
+                )}
+            </Sorted>
           )}
           <ul className="mute" data-testid="pool-totals" data-tip={t("tip.hold.totals")}>
             {pools.pools.map((p) => {
@@ -678,12 +682,14 @@ function AfterTax({ t, f, r, ccy }) {
           </div>
           {paid.length ? <ul className="mute" data-testid="tax-paid">{paid.map(([k, v]) => <li key={k}>{t(`tax.paid.${k}`, { amount: f.money(Math.abs(v)), ccy, years: f.num(a.years, 0) })}</li>)}</ul>
                        : <p className="mute">{t("tax.paid.none")}</p>}
-          <table data-testid="tax-holdings">
-            <thead><tr><th data-tip={t("tip.hold.strategy")}>{t("hold.strategy")}</th><th className="n" data-tip={t("tip.tax.sold")}>{t("tax.sold")}</th><th className="n" data-tip={t("tip.tax.held")}>{t("tax.held")}</th></tr></thead>
-            <tbody>{a.holdings.map((h, i) => (
+          <Sorted testid="tax-holdings" rows={a.holdings} cols={[
+            { key: "name", label: t("hold.strategy"), tip: t("tip.hold.strategy"), of: (h) => h.name },
+            { key: "sold", n: true, label: t("tax.sold"), tip: t("tip.tax.sold"), of: (h) => h.turnover },
+            { key: "held", n: true, label: t("tax.held"), tip: t("tip.tax.held"), of: (h) => h.holding_days ?? Infinity }]}>
+            {(h, i) => (
               <tr key={i}><td>{h.name}</td><td className="n">{f.pct(h.turnover, 0)}</td>
-                <td className="n">{h.holding_days == null ? t("tax.held.never") : t("tax.held.days", { days: f.num(h.holding_days, 0) })}</td></tr>))}</tbody>
-          </table>
+                <td className="n">{h.holding_days == null ? t("tax.held.never") : t("tax.held.days", { days: f.num(h.holding_days, 0) })}</td></tr>)}
+          </Sorted>
           <p className="mute">{t("tax.note")}</p>
         </>
       )}
@@ -695,7 +701,7 @@ function AfterTax({ t, f, r, ccy }) {
 function Results({ t, f, book, pools, names, result, stale, evaluate, busy, ccy }) {
   const considered = !stale && result?.considered;            // what the app chose this portfolio from, when it did
   const can = pools && book.holdings.length > 0;
-  const r = result?.value;
+  const r = result?.value, forIncome = result && JSON.parse(result.of).aim === "withdrawal";
   return (
     <section>
       <h2 data-tip={t("tip.res")}>{t("res.title")}</h2>
@@ -713,7 +719,11 @@ function Results({ t, f, book, pools, names, result, stale, evaluate, busy, ccy 
           {r.ruined ? <p className="bad" data-testid="ruined">{t("res.ruined", { day: r.ruined_on })}</p> : (
             <>
               <div className="tiles">
-                {r.withdrawal != null && <Tile tip={t("tip.res.withdrawal")} label={t("res.withdrawal")} value={f.pct(r.withdrawal)} testid="fig-withdrawal" raw={r.withdrawal}
+                {/* a portfolio made to pay the most leads with what it pays a year, in money */}
+                {r.withdrawal != null && forIncome && <Tile main tip={t("tip.res.annual")} label={t("res.annual")} value={`${f.money(r.withdrawal_amount)} ${ccy}`} testid="fig-withdrawal" raw={r.withdrawal}
+                  sub={<>{t("res.annual.sub", { pct: f.pct(r.withdrawal), inflation: f.pct(r.monte_carlo.inflation, 1), years: r.monte_carlo.years, ruin: f.pct(r.monte_carlo.ruin, 0) })}
+                    {r.after_tax?.withdrawal_amount != null && <div data-testid="fig-annual-tax">{t("res.annual.tax", { amount: f.money(r.after_tax.withdrawal_amount), ccy })}</div>}</>} />}
+                {r.withdrawal != null && !forIncome && <Tile tip={t("tip.res.withdrawal")} label={t("res.withdrawal")} value={f.pct(r.withdrawal)} testid="fig-withdrawal" raw={r.withdrawal}
                   sub={t("res.withdrawal.sub", { amount: f.money(r.withdrawal_amount), ccy, inflation: f.pct(r.monte_carlo.inflation, 1), years: r.monte_carlo.years, ruin: f.pct(r.monte_carlo.ruin, 0) })} />}
                 {r.withdrawal != null && <Tile tip={t("tip.res.withdrawalFlat")} label={t("res.withdrawalFlat")} value={f.pct(r.withdrawal_flat)} />}
                 <Tile tip={t("tip.res.cagr")} label={t("res.cagr")} value={f.pct(r.cagr)} testid="fig-cagr" raw={r.cagr}
@@ -758,16 +768,17 @@ function Results({ t, f, book, pools, names, result, stale, evaluate, busy, ccy 
               {r.holdings && (
                 <>
                   <h3 data-tip={t("tip.res.holdings")}>{t("res.holdings")}</h3>
-                  <table data-testid="result-holdings">
-                    <thead><tr><th data-tip={t("tip.hold.strategy")}>{t("hold.strategy")}</th><th data-tip={t("tip.hold.pool")}>{t("hold.pool")}</th><th className="n" data-tip={t("tip.res.adds")}>{t("res.adds")}</th>
-                      <th className="n" data-tip={t("tip.res.plus5")}>{t("res.plus5")}</th><th className="n" data-tip={t("tip.res.minus5")}>{t("res.minus5")}</th></tr></thead>
-                    <tbody>
-                      {r.holdings.map((h, i) => (
+                  <Sorted testid="result-holdings" rows={r.holdings} cols={[
+                    { key: "name", label: t("hold.strategy"), tip: t("tip.hold.strategy"), of: (h) => h.name },
+                    { key: "pool", label: t("hold.pool"), tip: t("tip.hold.pool"), of: (h) => pools?.pools.find((p) => poolKey(p) === poolKey(h))?.label },
+                    { key: "adds", n: true, label: t("res.adds"), tip: t("tip.res.adds"), of: (h) => h.adds },
+                    { key: "plus5", n: true, label: t("res.plus5"), tip: t("tip.res.plus5"), of: (h) => h.plus_5 },
+                    { key: "minus5", n: true, label: t("res.minus5"), tip: t("tip.res.minus5"), of: (h) => h.minus_5 }]}>
+                      {(h, i) => (
                         <tr key={i}><td>{h.name}</td><td>{pools?.pools.find((p) => poolKey(p) === poolKey(h))?.label}</td>
                           <td className="n">{f.pct(h.adds, 3)}</td><td className="n">{f.pct(h.plus_5, 3)}</td><td className="n">{f.pct(h.minus_5, 3)}</td></tr>
-                      ))}
-                    </tbody>
-                  </table>
+                      )}
+                  </Sorted>
                 </>
               )}
               {considered && (
@@ -799,11 +810,14 @@ function Tradable({ t, f, r }) {
             {x.average.simulated > 0.0005 ? ` ${t("trad.text.simulated", { pct: p(x.average.simulated) })}` : ""}
             {x.average.filled > 0.0005 ? ` ${t("trad.text.filled", { pct: p(x.average.filled) })}` : ""}</p>
           <Shares t={x} last={r.last_day} words={words} format={p} />
-          <div className="wide"><table data-testid="tradable-late">
-            <thead><tr><th data-tip={t("tip.hold.strategy")}>{t("hold.strategy")}</th><th data-tip={t("tip.strat.market")}>{t("strat.market")}</th>
-              <th className="n" data-tip={t("tip.strat.weight")}>{t("strat.weight")}</th><th data-tip={t("tip.trad.simFrom")}>{t("trad.simFrom")}</th><th data-tip={t("tip.trad.from")}>{t("trad.from")}</th></tr></thead>
-            <tbody>{x.late.map((l) => <tr key={l.run}><td>{l.name}</td><td>{l.sleeve}</td><td className="n">{p(l.share)}</td><td>{l.simulated_from ?? t("trad.notSim")}</td><td>{l.tradable_from}</td></tr>)}</tbody>
-          </table></div>
+          <div className="wide"><Sorted testid="tradable-late" rows={x.late} cols={[
+            { key: "name", label: t("hold.strategy"), tip: t("tip.hold.strategy"), of: (l) => l.name },
+            { key: "market", label: t("strat.market"), tip: t("tip.strat.market"), of: (l) => l.sleeve },
+            { key: "weight", n: true, label: t("strat.weight"), tip: t("tip.strat.weight"), of: (l) => l.share },
+            { key: "simFrom", label: t("trad.simFrom"), tip: t("tip.trad.simFrom"), of: (l) => l.simulated_from },
+            { key: "from", label: t("trad.from"), tip: t("tip.trad.from"), of: (l) => l.tradable_from }]}>
+            {(l) => <tr key={l.run}><td>{l.name}</td><td>{l.sleeve}</td><td className="n">{p(l.share)}</td><td>{l.simulated_from ?? t("trad.notSim")}</td><td>{l.tradable_from}</td></tr>}
+          </Sorted></div>
         </>
       )}
     </div>
@@ -826,24 +840,27 @@ function FutureTiles({ t, f, mc, ccy }) {
 // each strategy's own backtest, the columns of the website's portfolio page
 function StrategyFigures({ t, f, rows, ccy }) {
   const year = (r, y) => (r == null ? "–" : `${f.pct(r)} (${y})`);
+  const num3 = (v) => f.num(v, 3), num0 = (v) => f.num(v, 0);
+  // [key, its value, how that is shown]
   const cols = [
-    ["weight", (x) => f.pct(x.weight)], ["amount", (x) => f.money(x.amount)], ["grade", (x) => x.grade ?? "–"],
-    ["cagr", (x, m) => f.pct(m.cagr)], ["sortino", (x, m) => f.num(m.sortino, 3)], ["drawdown", (x, m) => f.pct(m.max_dd)],
-    ["total", (x, m) => f.pct(m.total_return)], ["sharpe", (x, m) => f.num(m.sharpe, 3)], ["volatility", (x, m) => f.pct(m.volatility)],
-    ["calmar", (x, m) => f.num(m.calmar, 3)], ["under", (x, m) => f.num(m.under_days, 0)],
-    ["best", (x, m) => year(m.best_year_return, m.best_year)], ["worst", (x, m) => year(m.worst_year_return, m.worst_year)],
-    ["months", (x, m) => f.pct(m.positive_months)], ["fills", (x) => f.num(x.fills, 0)], ["fees", (x) => f.money(x.fees)],
+    ["weight", (x) => x.weight, f.pct], ["amount", (x) => x.amount, f.money], ["grade", (x) => gradeRank(x.grade), (v, x) => x.grade ?? "–"],
+    ["cagr", (x) => x.figures.cagr, f.pct], ["sortino", (x) => x.figures.sortino, num3], ["drawdown", (x) => x.figures.max_dd, f.pct],
+    ["total", (x) => x.figures.total_return, f.pct], ["sharpe", (x) => x.figures.sharpe, num3], ["volatility", (x) => x.figures.volatility, f.pct],
+    ["calmar", (x) => x.figures.calmar, num3], ["under", (x) => x.figures.under_days, num0],
+    ["best", (x) => x.figures.best_year_return, (v, x) => year(v, x.figures.best_year)], ["worst", (x) => x.figures.worst_year_return, (v, x) => year(v, x.figures.worst_year)],
+    ["months", (x) => x.figures.positive_months, f.pct], ["fills", (x) => x.fills, num0], ["fees", (x) => x.fees, f.money],
   ];
   return (
     <>
       <h3 data-tip={t("tip.strat")}>{t("strat.title")}</h3>
       <p className="mute">{t("strat.note", { ccy })}</p>
-      <div className="wide"><table data-testid="strategy-figures">
-        <thead><tr><th data-tip={t("tip.hold.strategy")}>{t("hold.strategy")}</th><th data-tip={t("tip.strat.market")}>{t("strat.market")}</th>
-          {cols.map(([k]) => <th key={k} className="n" data-tip={t(`tip.strat.${k}`)}>{t(`strat.${k}`)}</th>)}</tr></thead>
-        <tbody>{rows.map((x) => <tr key={x.run}><td className="name">{x.name}</td><td>{x.sleeve}</td>
-          {cols.map(([k, cell]) => <td key={k} className="n">{cell(x, x.figures)}</td>)}</tr>)}</tbody>
-      </table></div>
+      <div className="wide"><Sorted testid="strategy-figures" rows={rows} cols={[
+        { key: "name", label: t("hold.strategy"), tip: t("tip.hold.strategy"), of: (x) => x.name },
+        { key: "market", label: t("strat.market"), tip: t("tip.strat.market"), of: (x) => x.sleeve },
+        ...cols.map(([k, of]) => ({ key: k, n: true, label: t(`strat.${k}`), tip: t(`tip.strat.${k}`), of }))]}>
+        {(x) => <tr key={x.run}><td className="name">{x.name}</td><td>{x.sleeve}</td>
+          {cols.map(([k, of, cell]) => <td key={k} className="n">{cell === f.pct ? f.pct(of(x)) : cell(of(x), x)}</td>)}</tr>}
+      </Sorted></div>
     </>
   );
 }
@@ -855,20 +872,23 @@ function Contribution({ t, f, rows, ccy, total }) {
     <>
       <h3 data-tip={t("tip.con")}>{t("con.title")}</h3>
       <p className="mute">{t("con.note")}</p>
-      <div className="wide"><table data-testid="contribution">
-        <thead><tr><th data-tip={t("tip.hold.strategy")}>{t("hold.strategy")}</th><th data-tip={t("tip.strat.market")}>{t("strat.market")}</th>
-          <th className="n" data-tip={t("tip.con.adds")}>{t("con.adds", { ccy })}</th><th className="n" data-tip={t("tip.con.band")}>{t("con.band")}</th>
-          <th className="n" data-tip={t("tip.con.cluster")}>{t("con.cluster")}</th><th className="n" data-tip={t("tip.con.together")}>{t("con.together")}</th></tr></thead>
-        <tbody>{rows.map((x) => <tr key={x.run}><td className="name">{x.name}</td><td>{x.sleeve}</td><td className="n">{signed(x.adds)}</td>
+      <div className="wide"><Sorted testid="contribution" rows={rows} cols={[
+        { key: "name", label: t("hold.strategy"), tip: t("tip.hold.strategy"), of: (x) => x.name },
+        { key: "market", label: t("strat.market"), tip: t("tip.strat.market"), of: (x) => x.sleeve },
+        { key: "adds", n: true, label: t("con.adds", { ccy }), tip: t("tip.con.adds"), of: (x) => x.adds },
+        { key: "band", n: true, label: t("con.band"), tip: t("tip.con.band"), of: (x) => x.adds_lo },
+        { key: "cluster", n: true, label: t("con.cluster"), tip: t("tip.con.cluster"), of: (x) => x.moves_with },
+        { key: "together", n: true, label: t("con.together"), tip: t("tip.con.together"), of: (x) => x.together_adds }]}>
+        {(x) => <tr key={x.run}><td className="name">{x.name}</td><td>{x.sleeve}</td><td className="n">{signed(x.adds)}</td>
           <td className="n">{x.adds_lo == null ? "–" : t("res.drawdown.sub", { from: signed(x.adds_lo), to: signed(x.adds_hi) })}</td>
-          <td className="n">{x.moves_with}</td><td className="n">{signed(x.together_adds)}</td></tr>)}</tbody>
-      </table></div>
+          <td className="n">{x.moves_with}</td><td className="n">{signed(x.together_adds)}</td></tr>}
+      </Sorted></div>
     </>
   );
 }
 
-function Tile({ tip, label, value, sub, testid, raw }) {
-  return <div className="tile" data-tip={tip} data-testid={testid} data-raw={raw}><div className="tl">{label}</div><div className="tv">{value}</div>{sub && <div className="ts">{sub}</div>}</div>;
+function Tile({ tip, label, value, sub, testid, raw, main }) {
+  return <div className={main ? "tile main" : "tile"} data-tip={tip} data-testid={testid} data-raw={raw}><div className="tl">{label}</div><div className="tv">{value}</div>{sub && <div className="ts">{sub}</div>}</div>;
 }
 
 // --- Optimize (B5), under the strategies held, on the Portfolio screen: only in a build that has it switched on (src/lib/flags.js) -----------------------------------
@@ -886,7 +906,7 @@ function Optimize({ t, f, core, book, setBook, names, pools, said, busy, begin, 
     try {
       await fetchDays(runs, work);
       const got = await core.current.call("optimize", { book, builder, runs, starts: 3, max_dd: maxdd / 100 });
-      if (now.current === text) setFound(got); else setError(t("opt.changed"));
+      if (now.current === text) setFound({ ...got, aim: builder }); else setError(t("opt.changed"));
     } catch (e) { if (e.message !== "stopped") setError(String(e.message)); } finally { setRunning(false); work.end(); }
   };
   return (
@@ -913,11 +933,14 @@ function Optimize({ t, f, core, book, setBook, names, pools, said, busy, begin, 
             <Tile tip={t("tip.res.drawdown")} label={t("res.drawdown")} value={f.pct(found.evaluation.max_drawdown)} />
           </div>
           {Object.keys(found.convert).length > 0 && <p className="notice" data-testid="opt-convert">{t("book.convertTodo", { list: Object.entries(found.convert).map(([name, x]) => t("book.convertOne", { amount: f.money(x), ccy: pools.currency, name })).join(", ") })}</p>}
-          <table><thead><tr><th data-tip={t("tip.hold.strategy")}>{t("hold.strategy")}</th><th data-tip={t("tip.hold.pool")}>{t("hold.pool")}</th><th className="n" data-tip={t("tip.hold.weight")}>{t("hold.weight")}</th></tr></thead>
-            <tbody>{found.holdings.map((h, i) => (
+          <Sorted testid="opt-holdings" rows={found.holdings} cols={[
+            { key: "name", label: t("hold.strategy"), tip: t("tip.hold.strategy"), of: (h) => String(names.get(h.run)?.name ?? h.run) },
+            { key: "pool", label: t("hold.pool"), tip: t("tip.hold.pool"), of: (h) => found.pools.find((p) => poolKey(p) === poolKey(h))?.label },
+            { key: "weight", n: true, label: t("hold.weight"), tip: t("tip.hold.weight"), of: (h) => toPool(h, found) }]}>
+            {(h, i) => (
               <tr key={i}><td>{names.get(h.run)?.name ?? h.run}</td><td>{found.pools.find((p) => poolKey(p) === poolKey(h))?.label}</td>
-                <td className="n">{f.pct(toPool(h, found), 1)}</td></tr>))}</tbody></table>
-          <button data-tip={t("tip.opt.use")} onClick={() => setBook({ ...convertBook(book, found.convert), holdings: found.holdings })} data-testid="opt-use">{t("opt.use")}</button>
+                <td className="n">{f.pct(toPool(h, found), 1)}</td></tr>)}</Sorted>
+          <button data-tip={t("tip.opt.use")} onClick={() => setBook({ ...convertBook(book, found.convert), holdings: found.holdings, aim: found.aim })} data-testid="opt-use">{t("opt.use")}</button>
         </div>
       )}
     </div>

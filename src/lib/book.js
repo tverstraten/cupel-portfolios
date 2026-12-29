@@ -18,6 +18,9 @@ export function newBook(country = "CA") {
            years: 30, ruin: 0.05, inflation: 0.02, tax: {}, holdings: [] };
 }
 
+// What a portfolio was made for is kept with it (`aim`: withdrawal, cagr_dd, sortino or equal, from the last build or the last
+// amounts found and used); one entered by hand has none. The core does not read it; Results leads with the withdrawal by it.
+
 export const poolKey = (h) => `${h.sleeve}|${h.lever ? 1 : 0}`;
 
 // a holding's weight as a share of its pool's money (pools: the core's `pools` answer)
@@ -57,8 +60,11 @@ export function poolTotals(book, pools) {
 }
 
 export function setHolding(book, run, sleeve, lever, weight) {
-  const rest = book.holdings.filter((h) => !(h.run === run && h.sleeve === sleeve && h.lever === lever));
-  return { ...book, holdings: weight > 0 ? [...rest, { run, sleeve, lever, weight }] : rest };
+  const same = (h) => h.run === run && h.sleeve === sleeve && h.lever === lever;
+  if (!(weight > 0)) return { ...book, holdings: book.holdings.filter((h) => !same(h)) };
+  // one already held keeps its place: its row does not move while its weight is typed
+  if (book.holdings.some(same)) return { ...book, holdings: book.holdings.map((h) => (same(h) ? { ...h, weight } : h)) };
+  return { ...book, holdings: [...book.holdings, { run, sleeve, lever, weight }] };
 }
 
 export function removeRun(book, run) {
