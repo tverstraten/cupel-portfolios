@@ -1,12 +1,12 @@
 // The app's screens (OPPORTUNITY-PLAN-APPS.md B2-B5, B7, B8). Until its user has signed in there is one screen: Sign
 // in. Signed in, the app fetches its data by itself (at sign-in, and each time it starts), and there are four places:
 // Portfolio (the accounts, the strategies, what is held), Results (the book as entered, worked out by the core), Data
-// (the data in hand and the self-check) and Account (who is signed in; sign out); and Optimize, unless a build
+// (the data in hand and the self-check) and Account (who is signed in; sign out); and how much goes in each strategy (Optimize, on Portfolio), unless a build
 // has it switched off. Every word comes from src/lib/strings.js by its key; every figure comes from the core, through
 // src/lib/core.js. What each thing on a screen means is its flyover (data-tip; src/Flyover.jsx, src/lib/tips.js).
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { makeApi } from "./lib/api.js";
-import { exportBook, fitToPools, fromPool, importBook, newBook, poolKey, poolTotals, setHolding, strategies, systemCountry, toPool } from "./lib/book.js";
+import { exportBook, fitCollateral, fitToPools, fromPool, importBook, newBook, poolKey, poolTotals, renameAccount, setHolding, strategies, systemCountry, toPool } from "./lib/book.js";
 import { openInBrowser } from "./lib/browser.js";
 import { startCore } from "./lib/core.js";
 import { storeFromFolder } from "./lib/foldersource.js";
@@ -15,8 +15,9 @@ import { candidatesOf, inHand, partsOf, readParts, update } from "./lib/release.
 import { fileName, saveFile } from "./lib/savefile.js";
 import { inTauri, openStore } from "./lib/store.js";
 import { LANGUAGES, formats, systemLanguage, translator } from "./lib/strings.js";
-import { Fan, Line } from "./Charts.jsx";
+import { falls, Fan, Line, Shares } from "./Charts.jsx";
 import { Btn, Flyover } from "./Flyover.jsx";
+import { Splash, Working } from "./Working.jsx";
 
 // Tauri's own fetch where there is one (held to cupel's API by the app's permissions); the browser's otherwise
 async function apiFetch() {
@@ -24,8 +25,8 @@ async function apiFetch() {
   return (await import("@tauri-apps/plugin-http")).fetch;
 }
 
-const TABS = ["book", "results", ...(OPTIMIZER ? ["optimize"] : []), "data", "account"];
-const NAV = { book: "nav.book", results: "nav.results", optimize: "nav.optimize", data: "nav.data", account: "nav.account" };
+const TABS = ["book", "results", "data", "account"];
+const NAV = { book: "nav.book", results: "nav.results", data: "nav.data", account: "nav.account" };
 const TAKE_EVERY_MS = 1500;                 // how often the app asks whether its sign-in was approved
 
 export default function App() {
@@ -34,6 +35,8 @@ export default function App() {
   const f = useMemo(() => formats(lang), [lang]);
   const [tab, setTab] = useState("book");
   const [coreState, setCoreState] = useState({ status: "starting" });
+  const [starting, setStarting] = useState({ step: "open" });    // what the splash says is being done: {step, done, total}
+  const [settled, setSettled] = useState(false);         // the first fetch since the start or the sign-in has ended
   const [loaded, setLoaded] = useState(false);           // what was kept from last time has been read
   const [profile, setProfile] = useState(null);          // {email, country, region}: who is signed in
   const [release, setRelease] = useState(null);          // {release_id, manifest}: the data in hand
@@ -44,7 +47,15 @@ export default function App() {
   const [pools, setPools] = useState(null);
   const [poolsError, setPoolsError] = useState(null);
   const [result, setResult] = useState(null);            // {of: the book's text when worked out, value}
-  const [busy, setBusy] = useState(null);                // what is working, in words
+  const [busy, setBusy] = useState(null);                // what a person started and is at work: {task, step, done, total, since}
+  const job = useRef(0);                                 // counts the tasks: one that was stopped finds it is no longer the last
+  // begin a task (src/Working.jsx's); returns what each of its steps is told to: {step(name, done, total), check(), end()}
+  const begin = useCallback((task) => {
+    const mine = ++job.current, on = () => mine === job.current;
+    setSaid([]); setBusy({ task, since: Date.now() });
+    return { on, step: (step, done = 0, total = 0) => { if (on()) setBusy((b) => b && { ...b, step, done, total }); },
+             check: () => { if (!on()) throw new Error("stopped"); }, end: () => { if (on()) setBusy(null); } };
+  }, []);
   const [notice, setNotice] = useState(null);
   const [said, setSaid] = useState([]);                  // the optimizer's progress lines
   const store = useRef(null), core = useRef(null), api = useRef(null), token = useRef(null), syncing = useRef(false);
@@ -94,6 +105,7 @@ export default function App() {
     const files = [...e.target.files];  // snapshot before clearing; FileList is live, value="" empties it
     e.target.value = "";
     if (!files.length) return;
+    const work = begin("folder");
     try {
       const { rel, parquetParts, selfCheckCases } = await storeFromFolder(store.current, files);
       const offlineProfile = { email: t("data.offline.label"), country: null, region: null, offline: true };
@@ -109,6 +121,7 @@ export default function App() {
           setCatalogue(catalogue);
           setRelease(rel);
           setData({ status: "current", changed: true });
+          work.end();
           if (selfCheckCases !== null) {
             await bring(rel, selfCheckCases.flatMap((c) => c.book.holdings.map((h) => h.run)));
             core.current.call("self_check", { cases: selfCheckCases }).then(
@@ -119,11 +132,12 @@ export default function App() {
             setCheck({ none: true });
           }
         })
-        .catch((err) => setNotice(String(err.message)));
+        .catch((err) => { work.end(); setNotice(String(err.message)); });
     } catch (err) {
+      work.end();
       setNotice(String(err.message));
     }
-  }, [t, bring]);
+  }, [t, bring, begin]);
 
   // The data, fetched by the app itself: nobody presses anything. The newest release is asked for with the app's
   // token, each part checked, and the one in hand replaced only when all of it has verified (src/lib/release.js).
@@ -132,15 +146,20 @@ export default function App() {
     if (syncing.current || !token.current) return;
     syncing.current = true;
     setData({ status: "fetching" });
+    setStarting({ step: "newest" });
     try {
-      const got = await update(store.current, api.current, (p) => setData({ status: "fetching", progress: p }));
-      if (got.changed || opened.current !== got.release_id) await openRelease(got);
+      const got = await update(store.current, api.current, (p) => {
+        setData({ status: "fetching", progress: p });
+        setStarting({ step: "newest", done: p.done, total: p.total });
+      });
+      if (got.changed || opened.current !== got.release_id) { setStarting({ step: "read" }); await openRelease(got); }
       setData({ status: "current", changed: got.changed });
+      setStarting({ step: "check" });
       await selfCheck(got);
     } catch (e) {
       if (e.status === 401) { await signedOutHere(); setData({ status: "idle" }); }
       else setData(e.status === 0 ? { status: "offline" } : { status: "refused", why: String(e.message) });
-    } finally { syncing.current = false; }
+    } finally { syncing.current = false; setSettled(true); }
   }, [openRelease, selfCheck, signedOutHere]);
 
   // --- start: the store, the calculator, what was kept from last time, then the data --------------------------
@@ -157,11 +176,13 @@ export default function App() {
       const kept = await s.readText("books/current.json");
       if (kept) setBookState(JSON.parse(kept));
       setLoaded(true);
-      core.current = startCore((line) => setSaid((x) => [...x, line]));
+      setStarting({ step: "calculator" });
+      core.current = startCore((x) => (typeof x === "string" ? setSaid((was) => [...was, x]) : setBusy((b) => b && { ...b, ...x })));
       try {
         const v = await core.current.started();
         if (off) return;
         const rel = await inHand(s);
+        if (rel) setStarting({ step: "kept" });
         if (rel) await openRelease(rel).catch(() => {});       // damaged on disk: the fetch below brings it again
         setCoreState({ status: "ready", ...v });
       } catch (e) {
@@ -184,6 +205,8 @@ export default function App() {
     await store.current.writeText("profile.json", JSON.stringify(p));
     token.current = got.install_token;
     if (book.country !== p.country && !book.accounts.length) setBook(newBook(p.country));
+    setStarting({ step: "newest" });
+    setSettled(false);
     setProfile(p);
     setTab("book");
   };
@@ -206,6 +229,8 @@ export default function App() {
   const acctKey = JSON.stringify([book.country, book.accounts, book.buying_power, book.collateral, book.margin]);
   useEffect(() => {
     if (!release || coreState.status !== "ready" || !book.accounts.length) { setPools(null); setPoolsError(null); return; }
+    const backs = fitCollateral(book);
+    if (backs.gone.length) { setBook(backs.book); setNotice(t("book.collateralGone", { names: backs.gone.join(", ") })); return; }
     let off = false;
     core.current.call("pools", { book }).then((p) => {
       if (off) return;
@@ -225,28 +250,31 @@ export default function App() {
   const ccy = pools?.currency ?? (book.country === "US" ? "USD" : "CAD");
 
   // what is said while the days are fetched, the first time a strategy is held
-  const fetchDays = async (runs) => {
-    await bring(release, runs, (p) => setBusy(t("fetchingDays", p)));
-    setBusy(t("working"));
+  const fetchDays = async (runs, work) => {
+    await bring(release, runs, (p) => work.step("data", p.done, p.total));
+    work.check();
   };
   const evaluate = async () => {
-    setBusy(t("working")); setNotice(null);
+    const work = begin("evaluate");
+    setNotice(null);
     try {
-      await fetchDays(book.holdings.map((h) => h.run));
-      setResult({ of: bookText, value: await core.current.call("evaluate", { book }) });
+      await fetchDays(book.holdings.map((h) => h.run), work);
+      const value = await core.current.call("evaluate", { book });
+      setResult({ of: bookText, value });
     } catch (e) {
-      setResult({ of: bookText, error: String(e.message) });
-    } finally { setBusy(null); }
+      if (e.message !== "stopped") setResult({ of: bookText, error: String(e.message) });
+    } finally { work.end(); }
   };
 
   // Build it for me: the strategies and their weights chosen by the core, put in the portfolio and worked out. What it held
   // before is kept until the next change, to put back.
   const [built, setBuilt] = useState(null);              // {n, before: the holdings replaced, of: the book's text as built}
   const build = async (builder) => {
-    const from = bookText;
-    setSaid([]); setNotice(null); setBuilt(null); setBusy(t("auto.choosing"));
+    const from = bookText, work = begin("build");
+    setNotice(null); setBuilt(null);
     try {
-      const parts = await candidatesOf(store.current, token.current ? api.current : null, release, given.current);
+      const parts = await candidatesOf(store.current, token.current ? api.current : null, release, given.current, (p) => work.step("data", p.done, p.total));
+      work.check();
       if (parts.size) {
         await core.current.addParts(parts);
         for (const k of parts.keys()) given.current.add(k);
@@ -257,15 +285,27 @@ export default function App() {
       const next = { ...book, holdings: got.holdings }, of = JSON.stringify(next);
       setBook(next);
       setBuilt({ n: new Set(got.holdings.map((h) => h.run)).size, before: book.holdings, of });
-      setBusy(t("working"));
-      await fetchDays(got.holdings.map((h) => h.run));
-      setResult({ of, value: await core.current.call("evaluate", { book: next }) });
+      await bring(release, got.holdings.map((h) => h.run), (p) => work.step("figures", p.done, p.total * 2));
+      work.check();
+      setResult({ of, considered: got.considered, value: await core.current.call("evaluate", { book: next }) });
     } catch (e) {
       if (e.message !== "stopped") setNotice(String(e.message));
-    } finally { setBusy(null); }
+    } finally { work.end(); }
   };
 
-  const stop = async () => { await core.current.stop().catch(() => {}); setBusy(null); setNotice(t("stopped")); };
+  const stop = async () => { job.current++; setBusy(null); setNotice(t("stopped")); await core.current.stop().catch(() => {}); };
+  // what the app does by itself is shown the same way, when nobody has started anything
+  const fetching = data.status === "fetching", since = useRef(0);
+  const own = fetching ? "sync" : null;
+  const wasOwn = useRef(null);
+  if (own !== wasOwn.current) { wasOwn.current = own; since.current = Date.now(); }
+  const p = data.progress;
+  const shownWork = busy ?? (own && { task: own, since: since.current, ...(own === "sync" && p ? { step: p.done < p.total ? "data" : "read", done: p.done < p.total ? p.done : 0, total: p.total } : {}) });
+
+  // until the calculator runs and, for someone signed in, the first fetch has ended, the splash is all there is
+  if (coreState.status === "starting" || (coreState.status === "ready" && profile && !profile.offline && !settled)) {
+    return <div lang={lang}><Splash t={t} work={starting} skip={coreState.status === "ready" && release ? () => setSettled(true) : null} /><Flyover /></div>;
+  }
 
   return (
     <div className="app" lang={lang}>
@@ -284,15 +324,12 @@ export default function App() {
       </header>
 
       <p className="status" data-testid="core-status" data-status={coreState.status}>
-        {coreState.status === "starting" && t("core.starting")}
-        {coreState.status === "ready" && t("core.ready", { seconds: f.num(coreState.seconds, 1) })}
         {coreState.status === "failed" && t("core.failed", { why: coreState.why })}
         {profile && <span data-testid="data-line" data-status={data.status}>
-          {data.status === "fetching" && <> · {t("data.fetching")}</>}
-          {data.status !== "fetching" && release && <> · {t("data.asOf", { asOf: release.manifest.as_of })}</>}
-          {data.status === "offline" && <> · {t("data.offlineShort")}</>}
+          {data.status === "fetching" && t("data.fetching")}
+          {data.status !== "fetching" && release && t("data.asOf", { asOf: release.manifest.as_of })}
+          {data.status === "offline" && <>{release ? " · " : ""}{t("data.offlineShort")}</>}
         </span>}
-        {busy && <> · <b>{busy}</b> <button onClick={stop} data-testid="stop" data-tip={t("tip.stop")}>{t("stop")}</button></>}
       </p>
       {notice && <p className="notice" data-testid="notice">{notice}</p>}
 
@@ -301,17 +338,17 @@ export default function App() {
                                        onOpenFolder={() => folderInput.current?.click()} coreReady={coreState.status === "ready"} />}
         {profile && tab === "account" && <Account t={t} profile={profile} signOut={signOut} />}
         {profile && tab === "data" && <Data t={t} release={release} data={data} check={check} sync={sync}
-                                            selfCheck={() => selfCheck(release)} offline={profile?.offline}
+                                            busy={!!busy} selfCheck={async () => { const work = begin("check"); try { await selfCheck(release); } catch (e) { if (e.message !== "stopped") setNotice(String(e.message)); } finally { work.end(); } }} offline={profile?.offline}
                                             onOpenFolder={() => folderInput.current?.click()} />}
         {profile && tab === "book" && <Book t={t} f={f} core={core} book={book} setBook={setBook} pools={pools} poolsError={poolsError}
                                             catalogue={catalogue} names={names} ccy={ccy} release={release} setNotice={setNotice}
                                             country={profile.country} build={build} busy={!!busy}
-                                            built={built?.of === bookText ? built : null} showResults={() => setTab("results")} />}
+                                            built={built?.of === bookText ? built : null} showResults={() => setTab("results")}
+                                            said={said} begin={begin} fetchDays={fetchDays} />}
         {profile && tab === "results" && <Results t={t} f={f} book={book} pools={pools} names={names} result={result}
                                                   stale={result && result.of !== bookText} evaluate={evaluate} busy={!!busy} ccy={ccy} />}
-        {profile && OPTIMIZER && tab === "optimize" && <Optimize t={t} f={f} core={core} book={book} setBook={setBook} names={names}
-                                                                 pools={pools} said={said} setSaid={setSaid} busy={busy} setBusy={setBusy} fetchDays={fetchDays} />}
       </main>
+      {shownWork && <Working t={t} work={shownWork} stop={busy && !["check", "folder"].includes(busy.task) ? stop : null} />}
       <Flyover />
       <footer>{t("app.notAdvice")}</footer>
       <input ref={folderInput} type="file" webkitdirectory="" hidden onChange={openFromFolder} data-testid="folder-input" />
@@ -398,7 +435,7 @@ function Account({ t, profile, signOut }) {
 }
 
 // --- Data: what the app fetched by itself, and the self-check (B3, B8). Nothing here has to be pressed. ----------
-function Data({ t, release, data, check, sync, selfCheck, offline, onOpenFolder }) {
+function Data({ t, release, data, check, busy, sync, selfCheck, offline, onOpenFolder }) {
   const failed = check?.results?.find((c) => !c.ok);
   const p = data.progress;
   return (
@@ -417,7 +454,7 @@ function Data({ t, release, data, check, sync, selfCheck, offline, onOpenFolder 
       }
       <h2 data-tip={t("tip.check")}>{t("check.title")}</h2>
       <p className="mute">{t("check.intro")}</p>
-      <Btn tip={t("tip.check.run")} onClick={selfCheck} disabled={!release} data-testid="check-run">{t("check.run")}</Btn>
+      <Btn tip={t("tip.check.run")} onClick={selfCheck} disabled={!release || busy} data-testid="check-run">{t("check.run")}</Btn>
       {check?.none && <p className="mute" data-testid="check-none">{t("check.none")}</p>}
       {check?.results && !failed && <p className="good" data-testid="check-pass">{t("check.pass", { n: check.results.length })}</p>}
       {failed && <p className="bad" data-testid="check-fail">{t("check.fail", {
@@ -427,8 +464,37 @@ function Data({ t, release, data, check, sync, selfCheck, offline, onOpenFolder 
   );
 }
 
+// The list of strategies, scrolled in its own box: as tall as what the window has left under what stands above it, or,
+// where that is too little, as tall as lets the list, its heading and the page's last line fill the window together.
+function Fitted({ children, ...rest }) {
+  const box = useRef(null);
+  useLayoutEffect(() => {
+    const fit = () => {
+      const el = box.current, app = el?.closest(".app");
+      if (!app) return;
+      const at = el.getBoundingClientRect(), head = at.top - document.getElementById("strategies").getBoundingClientRect().top;
+      const under = app.getBoundingClientRect().bottom - at.bottom, left = innerHeight - (at.top + scrollY) - under;
+      el.style.maxHeight = `${Math.max(180, Math.floor(left >= 260 ? left : innerHeight - head - under - 8))}px`;
+    };
+    fit();
+    const seen = new ResizeObserver(fit);                    // what stands above it grew or shrank
+    seen.observe(document.body);
+    addEventListener("resize", fit);
+    return () => { seen.disconnect(); removeEventListener("resize", fit); };
+  }, []);
+  return <div ref={box} className="fitted" tabIndex={0} {...rest}>{children}</div>;
+}
+
+// an account's name, taken when the person leaves the box: half a name typed may be another account's
+function AccountName({ name, rename, ...rest }) {
+  const [typed, setTyped] = useState(null);
+  const done = () => { if (typed !== null && typed !== name) rename(typed); setTyped(null); };
+  return <input value={typed ?? name} onChange={(e) => setTyped(e.target.value)} onBlur={done}
+                onKeyDown={(e) => { if (e.key === "Enter") done(); }} {...rest} />;
+}
+
 // --- Portfolio: the accounts, what they may hold, the strategies, the weights (B4) -------------------------------
-function Book({ t, f, core, book, setBook, pools, poolsError, catalogue, names, ccy, release, setNotice, country, build, busy, built, showResults }) {
+function Book({ t, f, core, book, setBook, pools, poolsError, catalogue, names, ccy, release, setNotice, country, build, busy, built, showResults, said, begin, fetchDays }) {
   const [types, setTypes] = useState([]);
   const [aim, setAim] = useState("withdrawal");
   const [search, setSearch] = useState(""), [sleeve, setSleeve] = useState("");
@@ -492,7 +558,7 @@ function Book({ t, f, core, book, setBook, pools, poolsError, catalogue, names, 
         <tbody>
           {book.accounts.map((a, i) => (
             <tr key={i}>
-              <td><input value={a.name} onChange={(e) => acct(i, { name: e.target.value })} data-testid={`acct-name-${i}`} /></td>
+              <td><AccountName name={a.name} rename={(n) => setBook(renameAccount(book, i, n))} data-testid={`acct-name-${i}`} /></td>
               <td><select value={a.type} onChange={(e) => acct(i, { type: e.target.value })} data-testid={`acct-type-${i}`}>
                 {types.map((x) => <option key={x.type} value={x.type} title={x.note}>{t(`type.${x.type}`)}</option>)}</select></td>
               <td><input type="number" min="0" value={a.balance} onChange={(e) => acct(i, { balance: Number(e.target.value) })} data-testid={`acct-balance-${i}`} /></td>
@@ -573,7 +639,10 @@ function Book({ t, f, core, book, setBook, pools, poolsError, catalogue, names, 
             })}
           </ul>
 
-          <h3 data-tip={t("tip.catalogue")}>{t("book.catalogue")}</h3>
+          {OPTIMIZER && new Set(book.holdings.map((h) => h.run)).size > 1
+            && <Optimize t={t} f={f} core={core} book={book} setBook={setBook} names={names} pools={pools} said={said} busy={busy} begin={begin} fetchDays={fetchDays} />}
+
+          <h3 id="strategies" data-tip={t("tip.catalogue")}>{t("book.catalogue")}</h3>
           <p className="mute">{t("cat.gradeNote")}</p>
           <div className="row">
             <input placeholder={t("cat.search")} value={search} onChange={(e) => setSearch(e.target.value)} data-testid="cat-search" data-tip={t("tip.cat.search")} />
@@ -582,7 +651,7 @@ function Book({ t, f, core, book, setBook, pools, poolsError, catalogue, names, 
                 <option value="">{t("cat.all")}</option>{[...new Set(pools.pools.map((p) => p.sleeve))].map((s) => <option key={s}>{s}</option>)}</select></label>
           </div>
           {!shown.length ? <p className="mute">{t("cat.none")}</p> : (
-            <table data-testid="catalogue">
+            <Fitted data-testid="catalogue-box"><table data-testid="catalogue">
               <thead><tr><th data-tip={t("tip.hold.strategy")}>{t("cat.name")}</th><th data-tip={t("tip.cat.sleeve")}>{t("cat.sleeve")}</th><th data-tip={t("tip.cat.grade")}>{t("cat.grade")}</th><th className="n" data-tip={t("tip.cat.cagr")}>{t("cat.cagr")}</th><th /></tr></thead>
               <tbody>
                 {shown.slice(0, 200).map((s) => (
@@ -598,7 +667,7 @@ function Book({ t, f, core, book, setBook, pools, poolsError, catalogue, names, 
                   </tr>
                 ))}
               </tbody>
-            </table>
+            </table></Fitted>
           )}
         </>
       )}
@@ -666,6 +735,7 @@ function AfterTax({ t, f, r, ccy }) {
 
 // --- Results: the book as entered, worked out (B4) ---------------------------------------------------------------
 function Results({ t, f, book, pools, names, result, stale, evaluate, busy, ccy }) {
+  const considered = !stale && result?.considered;            // what the app chose this portfolio from, when it did
   const can = pools && book.holdings.length > 0;
   const r = result?.value;
   return (
@@ -688,26 +758,45 @@ function Results({ t, f, book, pools, names, result, stale, evaluate, busy, ccy 
                 {r.withdrawal != null && <Tile tip={t("tip.res.withdrawal")} label={t("res.withdrawal")} value={f.pct(r.withdrawal)} testid="fig-withdrawal" raw={r.withdrawal}
                   sub={t("res.withdrawal.sub", { amount: f.money(r.withdrawal_amount), ccy, inflation: f.pct(r.monte_carlo.inflation, 1), years: r.monte_carlo.years, ruin: f.pct(r.monte_carlo.ruin, 0) })} />}
                 {r.withdrawal != null && <Tile tip={t("tip.res.withdrawalFlat")} label={t("res.withdrawalFlat")} value={f.pct(r.withdrawal_flat)} />}
-                <Tile tip={t("tip.res.cagr")} label={t("res.cagr")} value={f.pct(r.cagr)} testid="fig-cagr" raw={r.cagr} />
-                <Tile tip={t("tip.res.sortino")} label={t("res.sortino")} value={f.num(r.sortino, 3)} />
-                <Tile tip={t("tip.res.drawdown")} label={t("res.drawdown")} value={f.pct(r.max_drawdown)} sub={t("res.drawdown.sub", { from: r.worst_fall_from, to: r.worst_fall_to })} />
-                <Tile tip={t("tip.res.underWater")} label={t("res.underWater")} value={t("res.underWater.sub", { days: r.under_water_days, from: r.under_water_from })} />
+                <Tile tip={t("tip.res.cagr")} label={t("res.cagr")} value={f.pct(r.cagr)} testid="fig-cagr" raw={r.cagr}
+                  sub={t("res.cagr.sub", { from: r.figures.first, to: r.figures.last, years: f.num(r.figures.years, 1) })} />
+                <Tile tip={t("tip.res.sortino")} label={t("res.sortino")} value={f.num(r.sortino, 3)} sub={t("res.sortino.sub")} testid="fig-sortino" raw={r.sortino} />
+                <Tile tip={t("tip.res.drawdown")} label={t("res.drawdown")} value={f.pct(r.max_drawdown)} testid="fig-drawdown" raw={r.max_drawdown}
+                  sub={`${t("res.drawdown.sub", { from: r.figures.max_dd_peak, to: r.figures.max_dd_trough })}, ${r.figures.max_dd_recovered ? t("res.recovered", { day: r.figures.max_dd_recovered }) : t("res.notRecovered")}`} />
+                <Tile tip={t("tip.res.total")} label={t("res.total")} value={f.pct(r.figures.total_return)} testid="fig-total" raw={r.figures.total_return}
+                  sub={t("res.total.sub", { from: f.money(r.curve.equity[0]), to: f.money(r.final), ccy })} />
+                <Tile tip={t("tip.res.sharpe")} label={t("res.sharpe")} value={f.num(r.figures.sharpe, 3)} sub={t("res.sharpe.sub")} testid="fig-sharpe" raw={r.figures.sharpe} />
+                <Tile tip={t("tip.res.volatility")} label={t("res.volatility")} value={f.pct(r.figures.volatility)} sub={t("res.volatility.sub")} testid="fig-volatility" raw={r.figures.volatility} />
+                <Tile tip={t("tip.res.calmar")} label={t("res.calmar")} value={f.num(r.figures.calmar, 3)} sub={t("res.calmar.sub")} testid="fig-calmar" raw={r.figures.calmar} />
+                <Tile tip={t("tip.res.underWater")} label={t("res.underWater")} value={t("res.days", { days: f.num(r.figures.under_days, 0) })} testid="fig-under" raw={r.figures.under_days}
+                  sub={`${t("res.drawdown.sub", { from: r.figures.under_from, to: r.figures.under_to })}${r.figures.still_under ? `, ${t("res.stillUnder")}` : ""}`} />
+                <Tile tip={t("tip.res.best")} label={t("res.best")} value={f.pct(r.figures.best_year_return)} sub={r.figures.best_year} testid="fig-best" raw={r.figures.best_year_return} />
+                <Tile tip={t("tip.res.worst")} label={t("res.worst")} value={f.pct(r.figures.worst_year_return)} sub={r.figures.worst_year} testid="fig-worst" raw={r.figures.worst_year_return} />
+                <Tile tip={t("tip.res.months")} label={t("res.months")} value={f.pct(r.figures.positive_months)} sub={t("res.months.sub", { n: r.figures.months })} testid="fig-months" raw={r.figures.positive_months} />
                 <Tile tip={t("tip.res.final")} label={t("res.final")} value={`${f.money(r.final)} ${ccy}`} />
               </div>
+              <p className="mute" data-testid="invested">{t("res.invested", { amount: f.money(r.invested), total: f.money(r.curve.equity[0]), ccy })}
+                {r.borrowed > 0.5 ? ` ${t("res.borrowed", { amount: f.money(r.borrowed), ccy })}` : ""}</p>
               <AfterTax t={t} f={f} r={r} ccy={ccy} />
               <h3 data-tip={t("tip.res.breaks")}>{t("res.breaks")}</h3>
               {r.breaks.length ? <ul className="bad" data-testid="breaks">{r.breaks.map((b, i) => <li key={i}>{b.what}</li>)}</ul>
                                : <p className="good" data-testid="no-breaks">{t("res.breaks.none")}</p>}
               {Object.entries(r.cash).map(([label, share]) => <p key={label} className="mute" data-testid="cash">{t("res.cash", { label, pct: f.pct(share, 1) })}</p>)}
               <h3 data-tip={t("tip.res.curve")}>{t("res.curve", { ccy })}</h3>
-              <Line days={r.curve.days} values={r.curve.equity} format={f.money} />
+              <Line days={r.curve.days} values={r.curve.equity} format={f.money} log />
+              <h3 data-tip={t("tip.res.falls")}>{t("res.falls")}</h3>
+              <Line days={r.curve.days} values={falls(r.curve.equity)} format={(v) => f.pct(v, 1)} testid="falls" />
+              <Tradable t={t} f={f} r={r} />
               {r.monte_carlo && (
                 <>
                   <h3 data-tip={t("tip.res.fan")}>{t("res.fan", { ccy })}</h3>
+                  <FutureTiles t={t} f={f} mc={r.monte_carlo} ccy={ccy} />
                   <Fan fan={r.monte_carlo.fan} format={f.money} />
                   <p className="mute">{t("res.fan.note", { paths: f.money(r.monte_carlo.paths) })}</p>
                 </>
               )}
+              <StrategyFigures t={t} f={f} rows={r.strategies} ccy={ccy} />
+              {r.holdings && <Contribution t={t} f={f} rows={r.strategies} ccy={ccy} total={r.curve.equity[0]} />}
               {r.holdings && (
                 <>
                   <h3 data-tip={t("tip.res.holdings")}>{t("res.holdings")}</h3>
@@ -723,6 +812,13 @@ function Results({ t, f, book, pools, names, result, stale, evaluate, busy, ccy 
                   </table>
                 </>
               )}
+              {considered && (
+                <>
+                  <h3 data-tip={t("tip.res.passed")}>{t("res.passed")}</h3>
+                  <p data-testid="passed">{t("res.passed.text", { n: considered.candidates, held: r.strategies.length })}{" "}
+                    {considered.overfitting != null && t("res.passed.overfitting", { pct: f.pct(considered.overfitting, 0) })}</p>
+                </>
+              )}
             </>
           )}
         </div>
@@ -731,34 +827,122 @@ function Results({ t, f, book, pools, names, result, stale, evaluate, busy, ccy 
   );
 }
 
+// how much of the mix could really be traded over the years the figures cover, as the website's portfolio page says it
+function Tradable({ t, f, r }) {
+  const x = r.tradable;
+  if (!x) return null;
+  const p = (v) => f.pct(v, 1), words = { traded: t("trad.traded"), simulated: t("trad.simulated"), filled: t("trad.filled") };
+  return (
+    <div data-testid="tradable">
+      <h3 data-tip={t("tip.trad")}>{t("trad.title")}</h3>
+      {!x.late.length ? <p>{t("trad.all", { day: r.first_day })}</p> : (
+        <>
+          <p>{t("trad.text", { day: r.first_day, first: p(x.steps[0].traded), average: p(x.average.traded) })}
+            {x.average.simulated > 0.0005 ? ` ${t("trad.text.simulated", { pct: p(x.average.simulated) })}` : ""}
+            {x.average.filled > 0.0005 ? ` ${t("trad.text.filled", { pct: p(x.average.filled) })}` : ""}</p>
+          <Shares t={x} last={r.last_day} words={words} format={p} />
+          <div className="wide"><table data-testid="tradable-late">
+            <thead><tr><th data-tip={t("tip.hold.strategy")}>{t("hold.strategy")}</th><th data-tip={t("tip.strat.market")}>{t("strat.market")}</th>
+              <th className="n" data-tip={t("tip.strat.weight")}>{t("strat.weight")}</th><th data-tip={t("tip.trad.simFrom")}>{t("trad.simFrom")}</th><th data-tip={t("tip.trad.from")}>{t("trad.from")}</th></tr></thead>
+            <tbody>{x.late.map((l) => <tr key={l.run}><td>{l.name}</td><td>{l.sleeve}</td><td className="n">{p(l.share)}</td><td>{l.simulated_from ?? t("trad.notSim")}</td><td>{l.tradable_from}</td></tr>)}</tbody>
+          </table></div>
+        </>
+      )}
+    </div>
+  );
+}
+
+// the Monte Carlo's figures beside its chart
+function FutureTiles({ t, f, mc, ccy }) {
+  const end = mc.fan.at(-1);
+  return (
+    <div className="tiles">
+      <Tile tip={t("tip.mc.median")} label={t("mc.median", { year: end.year })} value={`${f.money(end.q[2])} ${ccy}`} testid="fig-mc-median" raw={end.q[2]} />
+      <Tile tip={t("tip.mc.p5")} label={t("mc.p5", { year: end.year })} value={`${f.money(end.q[0])} ${ccy}`} testid="fig-mc-p5" raw={end.q[0]} />
+      <Tile tip={t("tip.mc.ruinNone")} label={t("mc.ruinNone")} value={f.pct(mc.ruin_none, 1)} testid="fig-mc-ruin" raw={mc.ruin_none} />
+      <Tile tip={t("tip.mc.history")} label={t("mc.history")} value={t("res.months.sub", { n: mc.months })} sub={t("res.drawdown.sub", { from: mc.from, to: mc.to })} testid="fig-mc-months" raw={mc.months} />
+    </div>
+  );
+}
+
+// each strategy's own backtest, the columns of the website's portfolio page
+function StrategyFigures({ t, f, rows, ccy }) {
+  const year = (r, y) => (r == null ? "–" : `${f.pct(r)} (${y})`);
+  const cols = [
+    ["weight", (x) => f.pct(x.weight)], ["amount", (x) => f.money(x.amount)], ["grade", (x) => x.grade ?? "–"],
+    ["cagr", (x, m) => f.pct(m.cagr)], ["sortino", (x, m) => f.num(m.sortino, 3)], ["drawdown", (x, m) => f.pct(m.max_dd)],
+    ["total", (x, m) => f.pct(m.total_return)], ["sharpe", (x, m) => f.num(m.sharpe, 3)], ["volatility", (x, m) => f.pct(m.volatility)],
+    ["calmar", (x, m) => f.num(m.calmar, 3)], ["under", (x, m) => f.num(m.under_days, 0)],
+    ["best", (x, m) => year(m.best_year_return, m.best_year)], ["worst", (x, m) => year(m.worst_year_return, m.worst_year)],
+    ["months", (x, m) => f.pct(m.positive_months)], ["fills", (x) => f.num(x.fills, 0)], ["fees", (x) => f.money(x.fees)],
+  ];
+  return (
+    <>
+      <h3 data-tip={t("tip.strat")}>{t("strat.title")}</h3>
+      <p className="mute">{t("strat.note", { ccy })}</p>
+      <div className="wide"><table data-testid="strategy-figures">
+        <thead><tr><th data-tip={t("tip.hold.strategy")}>{t("hold.strategy")}</th><th data-tip={t("tip.strat.market")}>{t("strat.market")}</th>
+          {cols.map(([k]) => <th key={k} className="n" data-tip={t(`tip.strat.${k}`)}>{t(`strat.${k}`)}</th>)}</tr></thead>
+        <tbody>{rows.map((x) => <tr key={x.run}><td className="name">{x.name}</td><td>{x.sleeve}</td>
+          {cols.map(([k, cell]) => <td key={k} className="n">{cell(x, x.figures)}</td>)}</tr>)}</tbody>
+      </table></div>
+    </>
+  );
+}
+
+// what each strategy adds to the withdrawal, a year, in every account together
+function Contribution({ t, f, rows, ccy, total }) {
+  const signed = (v) => (v == null ? "–" : `${v * total >= 0.5 ? "+" : ""}${f.money(v * total)}`);
+  return (
+    <>
+      <h3 data-tip={t("tip.con")}>{t("con.title")}</h3>
+      <p className="mute">{t("con.note")}</p>
+      <div className="wide"><table data-testid="contribution">
+        <thead><tr><th data-tip={t("tip.hold.strategy")}>{t("hold.strategy")}</th><th data-tip={t("tip.strat.market")}>{t("strat.market")}</th>
+          <th className="n" data-tip={t("tip.con.adds")}>{t("con.adds", { ccy })}</th><th className="n" data-tip={t("tip.con.band")}>{t("con.band")}</th>
+          <th className="n" data-tip={t("tip.con.cluster")}>{t("con.cluster")}</th><th className="n" data-tip={t("tip.con.together")}>{t("con.together")}</th></tr></thead>
+        <tbody>{rows.map((x) => <tr key={x.run}><td className="name">{x.name}</td><td>{x.sleeve}</td><td className="n">{signed(x.adds)}</td>
+          <td className="n">{x.adds_lo == null ? "–" : t("res.drawdown.sub", { from: signed(x.adds_lo), to: signed(x.adds_hi) })}</td>
+          <td className="n">{x.moves_with}</td><td className="n">{signed(x.together_adds)}</td></tr>)}</tbody>
+      </table></div>
+    </>
+  );
+}
+
 function Tile({ tip, label, value, sub, testid, raw }) {
   return <div className="tile" data-tip={tip} data-testid={testid} data-raw={raw}><div className="tl">{label}</div><div className="tv">{value}</div>{sub && <div className="ts">{sub}</div>}</div>;
 }
 
-// --- Optimize (B5): only in a build that has it switched on (src/lib/flags.js) -----------------------------------
-function Optimize({ t, f, core, book, setBook, names, pools, said, setSaid, busy, setBusy, fetchDays }) {
+// --- Optimize (B5), under the strategies held, on the Portfolio screen: only in a build that has it switched on (src/lib/flags.js) -----------------------------------
+function Optimize({ t, f, core, book, setBook, names, pools, said, busy, begin, fetchDays }) {
   const [builder, setBuilder] = useState("withdrawal"), [maxdd, setMaxdd] = useState(25), [found, setFound] = useState(null), [error, setError] = useState(null);
+  const [running, setRunning] = useState(false);
   const runs = [...new Set(book.holdings.map((h) => h.run))];
+  // what was found is for the portfolio as it was: any change to it takes the answer away
+  const text = JSON.stringify(book), now = useRef(text);
+  now.current = text;
+  useEffect(() => { setFound(null); setError(null); }, [text]);
   const go = async () => {
-    setSaid([]); setFound(null); setError(null); setBusy(t("working"));
+    const work = begin("optimize");
+    setFound(null); setError(null); setRunning(true);
     try {
-      await fetchDays(runs);
-      setFound(await core.current.call("optimize", { book, builder, runs, starts: 3, max_dd: maxdd / 100 }));
-    } catch (e) { if (e.message !== "stopped") setError(String(e.message)); } finally { setBusy(null); }
+      await fetchDays(runs, work);
+      const got = await core.current.call("optimize", { book, builder, runs, starts: 3, max_dd: maxdd / 100 });
+      if (now.current === text) setFound(got); else setError(t("opt.changed"));
+    } catch (e) { if (e.message !== "stopped") setError(String(e.message)); } finally { setRunning(false); work.end(); }
   };
   return (
-    <section data-testid="optimizer">
-      <h2 data-tip={t("tip.opt")}>{t("opt.title")}</h2>
+    <div data-testid="optimizer">
+      <h3 data-tip={t("tip.opt")}>{t("opt.title")}</h3>
       <p className="mute">{t("opt.intro")}</p>
       <div className="row">
         <label data-tip={t("tip.opt.builder")}>{t("opt.builder")}
           <select value={builder} onChange={(e) => setBuilder(e.target.value)} data-testid="opt-builder">
             {["withdrawal", "sortino", "cagr_dd", "equal"].map((b) => <option key={b} value={b}>{t(`builder.${b}`)}</option>)}</select></label>
         {builder === "cagr_dd" && <label data-tip={t("tip.opt.maxdd")}>{t("opt.maxdd")}<input type="number" min="1" max="99" value={maxdd} onChange={(e) => setMaxdd(Number(e.target.value))} /></label>}
-        <Btn tip={t("tip.opt.run")} onClick={go} disabled={!pools || runs.length < 2 || !!busy} data-testid="opt-run">{t("opt.run")}</Btn>
+        <Btn tip={t("tip.opt.run")} onClick={go} disabled={busy} data-testid="opt-run">{t("opt.run")}</Btn>
       </div>
-      {runs.length < 2 && <p className="mute">{t("opt.need")}</p>}
-      {said.length > 0 && <pre data-testid="opt-said">{said.join("\n")}</pre>}
+      {(running || found) && said.length > 0 && <pre data-testid="opt-said">{said.join("\n")}</pre>}
       {error && <p className="bad" data-testid="opt-error">{error}</p>}
       {found && (
         <div data-testid="opt-found">
@@ -777,6 +961,6 @@ function Optimize({ t, f, core, book, setBook, names, pools, said, setSaid, busy
           <button data-tip={t("tip.opt.use")} onClick={() => setBook({ ...book, holdings: found.holdings })} data-testid="opt-use">{t("opt.use")}</button>
         </div>
       )}
-    </section>
+    </div>
   );
 }

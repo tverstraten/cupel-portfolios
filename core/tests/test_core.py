@@ -141,7 +141,7 @@ def test_the_range_of_futures_is_the_withdrawals():
     # the withdrawal is the most that leaves at most `ruin` of the paths ruined: the fan, paying it, shows that share
     assert abs(mc["fan"][-1]["ruined"] - mc["ruin"]) <= 1.5 / mc["paths"]
     assert all(a["q"] == sorted(a["q"]) for a in mc["fan"])
-    assert abs(mc["fan"][1]["withdrawal"] - r["withdrawal_amount"]) < 1e-6
+    assert 0 <= r["withdrawal_amount"] - mc["fan"][1]["withdrawal"] < 2       # in whole dollars, as the website draws it
     assert r["withdrawal_flat"] > r["withdrawal"]                          # no yearly rise pays more at the start
 
 
@@ -448,3 +448,67 @@ def test_a_run_with_simulated_years_has_them_in_the_results_and_it_is_said():
     with_sim = s.rel.with_simulated(207)[1]
     real = s.rel.curve(207)[1]
     assert abs(with_sim[len(with_sim) - len(real) - 1] / real[0] - 1) < 1e-9    # they join the run's first day
+
+
+def test_the_core_says_which_step_it_is_at_and_never_goes_back():
+    s, _, _ = load()
+    b = json.loads((HERE / "expected.json").read_text(encoding="utf-8"))["self_check"][1]["book"]
+    got = []
+    built = s.build(b, "withdrawal", step=lambda *a: got.append(a))
+    s.evaluate(dict(b, holdings=built["holdings"]), step=lambda *a: got.append(a))
+    order = ["compare", "choose", "weights", "figures", "each"]
+    at = [(order.index(a[0]), a[1] if len(a) > 1 else 0) for a in got]
+    assert at == sorted(at) and [k for k in order if any(a[0] == k for a in got)] == order, got
+    assert ("weights", 3, 3) in got and ("each", len(built["holdings"]) - 1, len(built["holdings"])) in got
+    got.clear()
+    s.optimize(b, "withdrawal", [201, 202, 203], step=lambda *a: got.append(a))
+    assert got == [("weights", k, 3) for k in range(4)], got
+
+
+def test_the_figures_of_a_curve_are_the_websites():
+    import numpy as np
+    from cupel_core.stats import measures
+    days = np.array(["2020-12-30", "2020-12-31", "2021-01-29", "2021-02-26", "2021-12-31", "2022-01-31"], "datetime64[D]")
+    m = measures(np.array([100.0, 110, 99, 88, 121, 108.9]), days)
+    near = lambda a, b: abs(a - b) < 1e-12  # noqa: E731
+    assert near(m["total_return"], 0.089) and near(m["max_dd"], 0.2) and near(m["calmar"], m["cagr"] / 0.2)
+    assert (m["max_dd_peak"], m["max_dd_trough"], m["max_dd_recovered"]) == ("2020-12-31", "2021-02-26", "2021-12-31")
+    assert (m["best_year"], m["worst_year"]) == ("2020", "2022") and near(m["best_year_return"], 0.1) and near(m["worst_year_return"], -0.1)
+    assert m["months"] == 5 and near(m["positive_months"], 2 / 5)
+    assert (m["under_days"], m["under_from"], m["under_to"], m["still_under"]) == (365, "2020-12-31", "2021-12-31", False)
+    r = np.array([0.1, -0.1, 88 / 99 - 1, 121 / 88 - 1, -0.1])
+    a = np.sqrt(5 / (397 / 365.25))
+    assert near(m["volatility"], r.std() * a) and near(m["sharpe"], r.mean() / r.std() * a)
+    assert measures(np.array([0.0, 1.0]), days[:2]) is None
+    gone = measures(np.array([100.0, 50, 0, 0, 0, 0]), days)
+    assert gone["total_return"] == -1 and gone["cagr"] == -1 and gone["last"] == "2021-01-29"
+
+
+def test_the_results_say_what_could_be_traded_and_what_each_strategy_adds():
+    s, _, _ = load()
+    b = book()
+    e = s.evaluate(b)
+    assert abs(sum(x["weight"] for x in e["strategies"]) - sum(h["weight"] for h in b["holdings"])) < 1e-12
+    assert len(e["strategies"]) == len({h["run"] for h in b["holdings"]})
+    for x in e["strategies"]:
+        assert x["adds_lo"] <= x["adds_hi"] and x["moves_with"] >= 1
+        assert x["moves_with"] > 1 or x["together_adds"] == x["adds"]
+    t = e["tradable"]
+    assert t["steps"][0]["from"] == e["first_day"] and abs(sum(t["average"].values()) - 1) < 1e-12
+    assert all(abs(q["traded"] + q["simulated"] + q["filled"] - 1) < 1e-9 for q in t["steps"])
+    assert {x["run"] for x in t["late"]} <= {j["run"] for j in e["joins"]}
+    assert abs(e["invested"] - sum(h["weight"] for h in b["holdings"]) * e["curve"]["equity"][0]) < 1e-6
+    f = e["figures"]
+    assert (f["cagr"], f["max_dd"], f["under_days"]) == (e["cagr"], e["max_drawdown"], e["under_water_days"])
+
+
+def test_the_probability_of_overfitting():
+    import numpy as np
+    from cupel_core.pick import pbo
+    rng = np.random.default_rng(4)
+    r = rng.normal(0, 0.04, (12, 64))
+    r[3] += 0.05                                  # one that is best in every half: never overfitted
+    assert pbo(r) == 0.0
+    assert pbo(r[:1]) is None and pbo(r[:, :20]) is None
+    got = load()[0].build(book(), "withdrawal")
+    assert got["considered"]["candidates"] >= len({h["run"] for h in got["holdings"]})

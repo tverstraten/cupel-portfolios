@@ -86,14 +86,14 @@ class Session:
                            "amount": extra["pools"][k]["cad"], "may_short": extra["pools"][k]["may_short"],
                            "accounts": extra["pools"][k]["accounts"]} for k in s.pool_keys]}
 
-    def evaluate(self, book, detail=True):
+    def evaluate(self, book, detail=True, step=None):
         rel = self._release()
         s, extra = settings_of(book, rel.rates)
         country = book.get("country", "CA")
-        return evaluate(s, extra, rel, book.get("holdings", []), detail=detail,
+        return evaluate(s, extra, rel, book.get("holdings", []), detail=detail, step=step or (lambda *a: None),
                         tax=(country, rates_of(country, book.get("tax"))))
 
-    def optimize(self, book, builder, runs, starts=3, max_dd=None, say=None):
+    def optimize(self, book, builder, runs, starts=3, max_dd=None, say=None, step=None):
         """The weights of the given strategies that best meet the builder, for the book's accounts: cupel's own
         optimizer (book.optimize) over the list as given. It applies the accounts' rules (what may borrow, what may
         sell short, the buying power); it does not apply a cupel book's screens, tiers or family limits, which are
@@ -166,21 +166,22 @@ class Session:
                 spec.caps = [(limited, B.YOUNG_TOGETHER)]
             rng = np.random.default_rng(SEED)
             w0 = [B.meet_tiers(s, x, pools, spec) for x in B.seeded_starts(s, pools, max(1, int(starts)), rng)]
-            w, feasible = B.optimize(s, units, days, pools, w0, spec, say=say or (lambda *a, **k: None))
+            w, feasible = B.optimize(s, units, days, pools, w0, spec,
+                                     say=pick.counted(say or (lambda *a, **k: None), step or (lambda *a: None), "weights", len(w0)))
         held = [dict(c, weight=float(x)) for c, x in zip(cols, w) if x > HELD]
         return {"builder": builder, "feasible": bool(feasible), "holdings": held, "left_out": left_out,
                 "evaluation": evaluate(s, extra, rel, held, detail=False),
                 "note": "fitted to these accounts and this list as given; cupel's own examples add screens and limits"}
 
-    def build(self, book, builder, say=None):
+    def build(self, book, builder, say=None, step=None):
         """A portfolio for the book's accounts, its strategies chosen and weighted as cupel builds its sample portfolios
         (pick.py): `withdrawal`, or `cagr_dd` with a worst fall of pick.MAX_DD. Returns {holdings, feasible}."""
         if builder not in ("withdrawal", "cagr_dd"):
             raise CoreError(f"a portfolio is built for withdrawal or cagr_dd, not {builder!r}")
         rel = self._release()
         s, extra = settings_of(book, rel.rates)
-        held, ok = pick.build(s, extra, rel, builder, SEED, say or (lambda *a, **k: None))
-        return {"builder": builder, "holdings": held, "feasible": ok}
+        held, ok, considered = pick.build(s, extra, rel, builder, SEED, say or (lambda *a, **k: None), step or (lambda *a: None))
+        return {"builder": builder, "holdings": held, "feasible": ok, "considered": considered}
 
     def self_check(self, cases):
         """Each reference case computed here and compared with the figures stored for it: [{name, ok, differences}].

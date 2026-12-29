@@ -18,6 +18,8 @@ Built on [Tauri 2](https://tauri.app) + React, with the calculations running in 
 6. **Build it.** Choose income or growth and press **Build my portfolio**. The app picks the strategies and how much goes in each, the way Cupel builds the sample portfolios on its site. Or pick them yourself: search the list at the bottom and press **Add**. Each starts at 10% of that money. Change the percentages under **What it holds**; whatever you leave over stays in cash.
 7. **See the results.** Go to **Results** and press **Work it out**. You get the yearly withdrawal, the growth and the worst fall, before and after tax. The first time you use a strategy, the app downloads its price history.
 
+While the app starts, one screen says what it is doing. After that, while it works, a panel at the bottom shows the step it is at, with a **Stop** button.
+
 Rest the pointer on any button, heading, column or figure and the app explains it in plain words.
 
 Your portfolio is kept on your computer. **Save to a file** makes a copy, where you choose, that you can open again.
@@ -61,7 +63,7 @@ The combined CAGR of your portfolio is the primary number for an investor in the
 - **Combined CAGR** — the true compound annual growth rate of your full portfolio, across all pools and strategies, over the data history
 - **Sortino ratio** — a measure of growth quality: how much of the return came from upside rather than compensating for downside volatility. A high Sortino means the portfolio grew efficiently; a low one means a lot of the return was earned by recovering from losses
 - **Equity curve** — what $1 invested in this exact allocation at the start of the data history would be worth today. The shape matters: a curve that rises steadily to a given endpoint differs from one that hits the same endpoint after a deep trough
-- **Per-strategy contribution** — the holdings table breaks down each strategy's share of the combined CAGR and Sortino, so you can see which holdings are doing the growth work and which are diluting it
+- **Per-strategy contribution** — how much of the yearly withdrawal each strategy adds, beside its own backtest's figures, so you can see which holdings are doing the work
 
 The optimizer can search for the weights that maximise CAGR within a drawdown limit you set — useful when you have a specific loss tolerance and want to know whether the allocation you've chosen is the most efficient way to achieve it.
 
@@ -130,7 +132,7 @@ The optimizer searches on figures before tax.
 
 ### Finding the right weights
 
-If you pick your strategies yourself, the allocation problem remains: what percentage of each pool should go in each strategy? Tweaking weights by hand and re-evaluating is tedious and biased toward what looks good historically in isolation. The Optimize screen solves this systematically — it searches the weight space to find the allocation that actually maximises whichever outcome you care about (withdrawal rate, Sortino, CAGR within a drawdown cap, or equal weights as a neutral baseline). The search runs locally in the Python core; results come back as a revised book you can review and save.
+If you pick your strategies yourself, the allocation problem remains: what percentage of each pool should go in each strategy? Tweaking weights by hand and re-evaluating is tedious and biased toward what looks good historically in isolation. **Set the amounts for me**, under your strategies on the Portfolio screen, solves this systematically — it searches the weight space to find the allocation that actually maximises whichever outcome you care about (withdrawal rate, Sortino, CAGR within a drawdown cap, or equal weights as a neutral baseline). The search runs locally in the Python core; results come back as a revised book you can review and save.
 
 ### Privacy
 
@@ -186,27 +188,44 @@ Press **Work it out** to send your portfolio configuration to the Python core. T
 
 | Metric | What it tells you |
 |--------|------------------|
+| Withdrawal | The annual percentage of your starting balance you can take out, rising each year, with no more than the chance of running out you set (5% to start) over the years you set (30 to start) — the primary number for an investor drawing income. |
+| With no yearly rise | The same, if the amount never rises. |
 | CAGR | Compound annual growth rate of the combined portfolio over the data history — the primary number for an investor in the accumulation phase. |
-| Sortino | Downside-risk-adjusted return; measures growth quality. Higher is better; 1.0 is roughly market-average risk-adjusted performance. A high Sortino means the portfolio compounded efficiently with limited downside drag. |
-| Max drawdown | The worst peak-to-trough loss on record. |
-| Underwater | The number of calendar days spent below the previous peak during the worst drawdown. |
-| Withdrawal rate | The annual percentage of your starting balance you can take out, rising each year, with no more than the chance of running out you set (5% to start) over the years you set (30 to start) — the primary number for an investor drawing income. |
+| Sortino | Return for the losing days. Higher is better. |
+| Max drawdown | The worst peak-to-trough loss on record, its dates, and when it was recovered. |
+| Total return | How much the money grew from the first day to the last. |
+| Sharpe | Return for all the ups and downs. Higher is better. |
+| Volatility | How much the value swings from day to day, scaled to a year. |
+| Calmar | CAGR divided by the max drawdown. |
+| Longest under water | The longest wait, in days, to get back to a previous high. |
+| Best year, worst year | The best and worst calendar years. |
+| Positive months | The share of months that ended higher than they began. |
+| Final value | What your money would have become by the last day, with nothing taken out. |
 | After tax | The growth, withdrawal and final value left after a rough estimate of tax, what the tax was on, and how much each strategy sells in a year. See [Taxes, roughly](#taxes-roughly). |
-| Final balance | Median portfolio value at year 30, as a multiple of the starting balance. |
+
+These are the figures Cupel's site shows for its sample portfolios, worked out the same way.
 
 **Monte Carlo fan.** A chart showing the distribution of 30-year outcomes. The five lines are the 5th, 25th, 50th, 75th, and 95th percentiles. The simulation resamples the portfolio's own historical monthly returns. For an investor in the accumulation phase, the fan shows the range of compounding trajectories: the 50th-percentile line is the median growth path; the 95th is the optimistic case; the 5th is the worst historical sequence of returns. For an investor drawing income, a fan where the 5th-percentile line stays above zero at year 30 means the portfolio has never, historically, produced a sequence of returns that would exhaust the balance at your withdrawal rate; a fan where the 5th-percentile line crosses zero before year 30 means some historical sequences would.
 
-**Equity curve.** The combined portfolio's historical cumulative return — what $1 invested in this mix at the start of the data history would be worth over time.
+Beside it: the median and the 5th percentile at the last year, how often the money runs out with nothing taken out, and how many months were sampled.
 
-**Holdings table.** Per-strategy breakdown showing each strategy's weight, its individual CAGR and Sortino, and its contribution to the combined portfolio's return and risk. Lets you see which strategies are doing the work and which are dragging.
+**Value over time and drawdown.** The portfolio's value each day, and how far it was below its highest value so far.
+
+**How much could really be traded.** Some strategies buy funds that did not exist in the early years. This shows how much of the mix could really be held on each day, how much is simulated, and how much the other strategies held meanwhile.
+
+**Strategies.** Each strategy's weight, amount and grade, and its own backtest's figures, trades and fees.
+
+**Contribution.** What the yearly withdrawal loses without each strategy, its money given to the others in the same accounts, with the range chance alone leaves in that figure. The site chooses the other weights again instead, so its contributions differ. A second table shows what holding 5% more or less of a strategy would do.
+
+**Which strategies it was chosen from.** After **Build my portfolio**: how many strategies passed the screens, and the probability that picking the best of them was overfitting.
 
 **Rules broken.** If any account holds a strategy that violates that account type's rules (e.g., a short position in an IRA or a TFSA), the broken rules are listed here by account name.
 
 ---
 
-### Optimize screen
+### Set the amounts for me
 
-To have the strategies chosen too, use **Build my portfolio** on the Portfolio screen. Once you have picked your own strategies, the question becomes: how much of each pool should go in each one? Adjusting weights by hand and re-evaluating is slow and tends to converge on what looked good in isolation rather than what actually works in combination. The Optimize screen automates this search.
+To have the strategies chosen too, use **Choose strategies for me**, higher on the Portfolio screen. Once you have picked your own strategies, the question becomes: how much of each pool should go in each one? Adjusting weights by hand and re-evaluating is slow and tends to converge on what looked good in isolation rather than what actually works in combination. **Set the amounts for me** automates this search. It is on the Portfolio screen, under the strategies held, once there are two or more. It never adds a strategy.
 
 It finds the holding weights that best achieve one goal, subject to the constraint that all weights remain non-negative and sum to 100% within each pool.
 
@@ -219,9 +238,9 @@ It finds the holding weights that best achieve one goal, subject to the constrai
 | Max Sortino | Risk-adjusted return, penalising downside volatility — useful when growth quality and capital preservation matter as much as raw return |
 | Equal weights | Sets all weights to 1/N within each pool — a neutral sanity baseline to compare the optimised result against |
 
-The search runs entirely on your machine in the Python core. For a book with many strategies across multiple pools it can take a few minutes. When it finishes, the results are written back into the Portfolio screen as revised weights; you can inspect, adjust, and save the book.
+The search runs entirely on your machine in the Python core. For a book with many strategies across multiple pools it can take a few minutes. When it finishes, it shows the amounts it found; **Use these amounts** puts them in your portfolio, where you can adjust and save them.
 
-A build made with `VITE_CUPEL_OPTIMIZER=off` has neither this screen nor **Build my portfolio**.
+A build made with `VITE_CUPEL_OPTIMIZER=off` has neither this nor **Choose strategies for me**.
 
 ---
 
@@ -432,7 +451,7 @@ The API routes the app calls are documented in [`openapi.yaml`](openapi.yaml). T
 
 | Variable | Value | Effect |
 |----------|-------|--------|
-| `VITE_CUPEL_OPTIMIZER` | `off` | Leaves out **Build my portfolio** and the Optimize screen |
+| `VITE_CUPEL_OPTIMIZER` | `off` | Leaves out **Choose strategies for me** and **Set the amounts for me** |
 | `VITE_CUPEL_REFERRAL` | `on` | Enables the referral/adviser screen (not yet in use) |
 | `VITE_CUPEL_BROWSER` | `off` | Disables auto-opening the sign-in URL (used by the test exe) |
 

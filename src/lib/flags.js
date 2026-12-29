@@ -1,6 +1,6 @@
 // What a build of the app has switched on (OPPORTUNITY-PLAN-APPS.md B5, B6).
 //
-// The optimizer (Build it for me, and the Optimize screen) is on in every build (Todd, 2026-12-28: "it needs a button to
+// The optimizer ("Choose strategies for me" and "Set the amounts for me", on the Portfolio screen) is on in every build (Todd, 2026-12-28: "it needs a button to
 // do the auto calculation/portfolio selection"); VITE_CUPEL_OPTIMIZER=off leaves it out. "Work with an adviser" is
 // switched OFF in a release build until counsel has answered for it (OPPORTUNITY.md, "The advice question"). A release
 // build is `vite build` with no flag set: a constant that is the literal `false` there has the bundler drop the screens

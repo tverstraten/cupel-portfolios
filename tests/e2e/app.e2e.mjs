@@ -62,7 +62,7 @@ after(async () => {
 });
 
 const id = (x) => `[data-testid="${x}"]`;
-const ready = (p = page) => p.waitForSelector(`${id("core-status")}[data-status="ready"]`, { timeout: 120000 });
+const ready = (p = page) => p.waitForSelector(`${id("core-status")}[data-status="ready"]`, { timeout: 120000, state: "attached" });
 const raw = async (testid, p = page) => Number(await p.getAttribute(id(testid), "data-raw"));
 // the app's own fetch of its data has ended this way (the line itself is empty when there is no data to name)
 const fetched = (p = page, status = "current") => p.waitForSelector(`${id("data-line")}[data-status="${status}"]`, { timeout: 120000, state: "attached" });
@@ -84,7 +84,7 @@ async function signIn(p = page, server = api, who) {
 test("the app opens, its calculator starts from the app's own files, and until someone signs in there is only Sign in", async () => {
   await page.goto(site.url);
   await ready();
-  assert.match(await page.textContent(id("core-status")), /The calculator is ready/);
+  assert.equal(await page.locator(id("splash")).count(), 0);
   // the Python runtime and the core came from the app itself, never from the internet
   const runtime = asked.filter((u) => /pyodide|cupel_core|\.whl/.test(u));
   assert.ok(runtime.length > 8 && runtime.every((u) => u.startsWith(site.url)), "a runtime file was asked of another address");
@@ -140,7 +140,7 @@ test("the data arrives by itself: nothing is pressed, every part is checked, and
   assert.match(await page.textContent(id("data-ok")), /Newer data was fetched and checked/);
   await page.waitForSelector(id("check-pass"), { timeout: 120000 });
   assert.match(await page.textContent(id("check-pass")), /2 reference portfolios match/);
-  assert.match(await page.textContent(id("data-line")), /data as of 2025-12-31/);
+  assert.match(await page.textContent(id("data-line")), /Data as of 2025-12-31/);
   // every request for the release carried the app's token, and none before it had one
   const rel = api.requests.filter((r) => r.path.startsWith("/api/v1/releases/"));
   // the days too, for the self-check holds their strategies; not what a portfolio is built from, until one is
@@ -190,7 +190,7 @@ test("a portfolio opened from a file works out to the expected figures, to the l
   await page.setInputFiles(id("book-file"), { name: "book.cupel-book.json", mimeType: "application/json",
                                               buffer: Buffer.from(JSON.stringify({ kind: "cupel-book", version: 1, book: BOOK })) });
   await page.waitForFunction((sel) => document.querySelectorAll(sel).length === 7, `${id("holdings")} tbody tr`);
-  assert.match(await page.textContent(id("capital")), /580,000 CAD in all/);
+  await page.waitForFunction((sel) => /580,000 CAD in all/.test(document.querySelector(sel)?.textContent ?? ""), id("capital"));
   await page.click(id("tab-results"));
   await page.click(id("evaluate"));
   await page.waitForFunction((sel) => document.querySelectorAll(sel).length === 7, `${id("result-holdings")} tbody tr`, { timeout: 180000 });
@@ -201,6 +201,21 @@ test("a portfolio opened from a file works out to the expected figures, to the l
   assert.equal(await page.locator(id("no-breaks")).count(), 1);
   assert.equal(await page.locator(`${id("curve")} path.line`).count(), 1);
   assert.equal(await page.locator(`${id("fan")} path`).count(), 5);
+  // every figure the website's portfolio page shows
+  const F = EXPECTED.book.figures, M = EXPECTED.book.monte_carlo;
+  for (const [testid, want] of [["fig-sortino", F.sortino], ["fig-drawdown", F.max_dd], ["fig-total", F.total_return], ["fig-sharpe", F.sharpe],
+    ["fig-volatility", F.volatility], ["fig-calmar", F.calmar], ["fig-under", F.under_days], ["fig-best", F.best_year_return], ["fig-worst", F.worst_year_return],
+    ["fig-months", F.positive_months], ["fig-mc-median", M.fan.at(-1).q[2]], ["fig-mc-p5", M.fan.at(-1).q[0]], ["fig-mc-ruin", M.ruin_none], ["fig-mc-months", M.months]]) {
+    const got = await raw(testid);
+    assert.ok(Math.abs(got - want) <= 1e-7 * Math.max(1, Math.abs(want)), `${testid}: ${got} on the screen, ${want} expected`);
+  }
+  assert.equal(await page.locator(`${id("falls")} path.line`).count(), 1);
+  assert.equal(await page.locator(`${id("strategy-figures")} tbody tr`).count(), EXPECTED.book.strategies.length);
+  assert.equal(await page.locator(`${id("strategy-figures")} thead th`).count(), 18);
+  assert.equal(await page.locator(`${id("contribution")} tbody tr`).count(), EXPECTED.book.strategies.length);
+  assert.equal(await page.locator(`${id("tradable-late")} tbody tr`).count(), EXPECTED.book.tradable.late.length);
+  assert.ok(await page.locator(`${id("tradable-chart")} rect`).count() >= 2);
+  assert.equal(await page.locator(id("passed")).count(), 0);                    // only for a portfolio the app chose
   assert.match(await page.textContent(id("result")), /hindsight experiment/);
   assert.match(await page.textContent(id("result")), /not orders/);
 });
@@ -242,7 +257,8 @@ test("French: every screen, chosen once and kept", async () => {
   await page.reload();
   await ready();
   assert.equal(await page.textContent(id("tab-book")), "Portefeuille");        // remembered
-  assert.match(await page.textContent(id("core-status")), /Le calculateur est prêt/);
+  await fetched();
+  assert.match(await page.textContent(id("core-status")), /Données en date du 2025-12-31/);
   await page.selectOption(id("lang"), "en");
   await fetched();
 });
@@ -260,7 +276,7 @@ test("started again, the app is still signed in and asks for newer data by itsel
     await page.reload();
     await ready();
     await fetched(page, "offline");
-    assert.match(await page.textContent(id("data-line")), /data as of 2025-12-31 · cupel could not be reached/);
+    assert.match(await page.textContent(id("data-line")), /Data as of 2025-12-31 · cupel could not be reached/);
     assert.equal(await page.locator(id("signin")).count(), 0);                 // unreachable is not signed out
     await page.click(id("tab-account"));
     assert.match(await page.textContent(id("signed-in")), /Signed in as someone@example\.com, Ontario/);
@@ -392,7 +408,57 @@ test("nothing left the machine but the sign-in and the release", async () => {
   assert.deepEqual(errors.filter((e) => !/Failed to load resource|ERR_|net::/.test(e)), []);
 });
 
-test("the Optimize screen finds the expected weights and can be stopped", async () => {
+test("starting up is one splash that says what is being done, and it never keeps a person from the data they have", async () => {
+  const own = await browser.newContext({ locale: "en-CA" });
+  const p = await own.newPage();
+  await p.addInitScript(() => {
+    window.steps = [];
+    const look = () => {
+      const w = document.querySelector("[data-testid=splash]"); if (!w) return;
+      const others = document.querySelectorAll("header, main, footer, [data-testid=working], [data-testid=core-status]").length;
+      const now = { step: w.dataset.step, says: w.querySelector("[data-testid=splash-step]").textContent, others,
+                    full: Number(w.querySelector("[data-testid=splash-bar]").getAttribute("aria-valuenow")) };
+      if (JSON.stringify(window.steps.at(-1)) !== JSON.stringify(now)) window.steps.push(now);
+    };
+    new MutationObserver(look).observe(document, { subtree: true, childList: true, attributes: true, characterData: true });
+  });
+  const steps = async () => {
+    const got = await p.evaluate(() => window.steps.splice(0));
+    assert.ok(got.length && got.every((x) => x.others === 0 && x.says), JSON.stringify(got));                 // nothing else on the screen
+    assert.ok(got.every((x, i) => !i || x.full >= got[i - 1].full), JSON.stringify(got));                     // the bar never goes back
+    return [...new Set(got.map((x) => x.step))];
+  };
+  await p.goto(site.url);
+  await p.waitForSelector(id("signin-start"), { timeout: 120000 });
+  assert.deepEqual(await steps(), ["open", "calculator"]);
+  // the first data, right after a sign-in
+  const [opened] = await Promise.all([own.waitForEvent("page"), p.click(id("signin-start"))]);
+  await opened.close();
+  await p.waitForSelector(id("signin-check"));
+  api.approve();
+  await p.waitForSelector(id("tab-book"), { timeout: 60000 });
+  assert.deepEqual(await steps(), ["newest", "read", "check"]);
+  // the next start
+  await p.reload();
+  await p.waitForSelector(id("tab-book"), { timeout: 120000 });
+  assert.deepEqual(await steps(), ["open", "calculator", "kept", "newest", "check"]);
+  assert.equal(await p.locator(id("working")).count(), 0);
+  // cupel never answers: the app can be opened on the data in hand
+  await p.route("**/api/v1/releases/current", () => {});
+  await p.reload();
+  await p.waitForSelector(`${id("splash")}[data-step="newest"]`, { timeout: 120000 });
+  if (process.env.SHOT) await p.screenshot({ path: process.env.SHOT.replace(/\.png$/, "-splash.png") });
+  assert.equal(await p.locator(id("splash-skip")).count(), 0);
+  await p.click(id("splash-skip"), { timeout: 30000 });
+  await p.waitForSelector(id("tab-book"));
+  assert.equal(await p.locator(id("splash")).count(), 0);
+  await p.waitForSelector(`${id("working")}[data-task="sync"]`);
+  await p.click(id("acct-add"));
+  await p.waitForSelector(id("catalogue"));
+  await own.close();
+});
+
+test("the amounts for the strategies held are found as expected, and the search can be stopped", async () => {
   // a build may leave it out, and what builds a portfolio with it
   const off = await context.newPage();
   await off.goto(siteOpt.url);
@@ -400,7 +466,7 @@ test("the Optimize screen finds the expected weights and can be stopped", async 
   await signIn(off);
   await off.click(id("acct-add"));
   await off.waitForSelector(id("catalogue"));
-  assert.equal(await off.locator(id("tab-optimize")).count(), 0);
+  assert.equal(await off.locator(id("optimizer")).count(), 0);
   assert.equal(await off.locator(id("auto")).count(), 0);
   await off.close();
 
@@ -420,7 +486,7 @@ test("the Optimize screen finds the expected weights and can be stopped", async 
   await p.setInputFiles(id("book-file"), { name: "b.json", mimeType: "application/json",
                                            buffer: Buffer.from(JSON.stringify({ kind: "cupel-book", version: 1, book: BOOK })) });
   await p.waitForFunction((sel) => document.querySelectorAll(sel).length === 7, `${id("holdings")} tbody tr`);
-  await p.click(id("tab-optimize"));
+  assert.equal(await p.locator("nav button").count(), 4);                     // it is part of the Portfolio page, not a page
   const during = api.requests.length;
   await p.click(id("opt-run"));
   await p.waitForSelector(id("stop"));
@@ -435,7 +501,9 @@ test("the Optimize screen finds the expected weights and can be stopped", async 
   assert.ok((await p.textContent(id("opt-said"))).includes("start 3/3"));
   assert.equal(api.requests.length, during, "something was sent to cupel during the optimization");
   assert.ok(api.requests.length > sentBefore);
+  if (process.env.SHOT) await p.screenshot({ path: process.env.SHOT.replace(/\.png$/, "-amounts.png"), fullPage: true });
   await p.click(id("opt-use"));
+  await p.waitForFunction((sel) => !document.querySelector(sel), id("opt-found"));   // used: the answer is now the portfolio
   await p.click(id("tab-book"));
   assert.ok((await p.locator(`${id("holdings")} tbody tr`).count()) >= 4);
   await own.close();
@@ -477,12 +545,26 @@ test("an American's portfolio: US account types, US dollars, no margin settings,
   assert.equal(await p.locator(id("add-204-USD-0")).count(), 0);
   // built for them: chosen by the core, put in the portfolio and worked out; what was there can be put back
   await p.click(id("add-202-USD-0"));
+  // every step it shows, and how full the bar was, from the press to the end
+  await p.evaluate(() => { window.steps = []; new MutationObserver(() => {
+    const w = document.querySelector("[data-testid=working]"); if (!w) return;
+    const at = w.getBoundingClientRect(), now = `${w.dataset.task} ${w.dataset.step}`, full = Number(document.querySelector("[data-testid=working-bar]").getAttribute("aria-valuenow"));
+    if (window.steps.at(-1)?.now !== now || window.steps.at(-1).full !== full) window.steps.push({ now, full, seen: at.top >= 0 && at.bottom <= innerHeight });
+  }).observe(document.body, { subtree: true, childList: true, attributes: true }); });
   await p.click(id("auto-build"));
+  await p.waitForSelector(id("working"));
+  if (process.env.SHOT) { await p.waitForTimeout(300); await p.screenshot({ path: process.env.SHOT.replace(/\.png$/, "-working.png") }); }
   await p.waitForSelector(id("auto-built"), { timeout: 300000 });
   assert.ok((await p.locator(`${id("holdings")} tbody tr`).count()) >= 5);
   await p.waitForFunction((sel) => !document.querySelector(sel), id("stop"), { timeout: 120000 });
+  await p.waitForFunction((sel) => !document.querySelector(sel), id("working"));
+  const steps = await p.evaluate(() => window.steps);
+  assert.ok(steps.every((x) => x.seen && x.now.startsWith("build ")), JSON.stringify(steps));       // in view, wherever the page is
+  assert.ok(["choose", "weights", "figures"].every((k) => steps.some((x) => x.now === `build ${k}`)), JSON.stringify(steps));
+  assert.ok(steps.every((x, i) => !i || x.full >= steps[i - 1].full), JSON.stringify(steps));       // the bar never goes back
   await p.click(id("auto-results"));
   assert.ok(Math.abs((await raw("fig-withdrawal", p)) - 0) > 0.01);
+  assert.match(await p.textContent(id("passed")), /\d+ strategies passed the screens; \d+ are held/);
   assert.equal(await p.locator(id("no-breaks")).count(), 1);
   await p.click(id("tab-book"));
   await p.click(id("auto-undo"));
@@ -544,7 +626,7 @@ test("everything a person can press, fill in or read a figure under has a flyove
   await p.waitForSelector(id("result-holdings"), { timeout: 180000 });
   for (const lang of ["en", "fr"]) {
     await p.selectOption(id("lang"), lang);
-    for (const tab of ["book", "results", "optimize", "data", "account"]) {
+    for (const tab of ["book", "results", "data", "account"]) {
       await p.click(id(`tab-${tab}`));
       assert.deepEqual(await bare(), [], `${lang}, ${tab}`);
     }
@@ -580,5 +662,71 @@ test("everything a person can press, fill in or read a figure under has a flyove
   assert.equal(await p.getAttribute(id("book-export"), "aria-describedby"), "flyover");
   await p.keyboard.press("Escape");
   assert.equal(await p.locator(id("flyover")).count(), 0);
+  await ctx.close();
+});
+
+test("an account that backs the margin is renamed and still does; a portfolio kept with the old name opens, and says so", async () => {
+  const ctx = await browser.newContext({ locale: "en-CA" });
+  const p = await ctx.newPage();
+  await p.goto(site.url);
+  await ready(p);
+  const [opened] = await Promise.all([ctx.waitForEvent("page"), p.click(id("signin-start"))]);
+  await opened.close();
+  await p.waitForSelector(id("signin-check"));
+  api.approve();
+  await p.waitForSelector(id("tab-book"), { timeout: 30000 });
+  await fetched(p);
+  const book = { country: "CA", accounts: [{ name: "tfsa todd", type: "TFSA", balance: 100000, usd: 0 }, { name: "margin", type: "MARGIN", balance: 200000, usd: 0 }],
+                 buying_power: 400000, collateral: ["tfsa1"], margin: "on", rebalance: "M", years: 30, ruin: 0.05, inflation: 0.02, holdings: [] };
+  await p.setInputFiles(id("book-file"), { name: "b.json", mimeType: "application/json", buffer: Buffer.from(JSON.stringify({ kind: "cupel-book", version: 1, book })) });
+  await p.waitForSelector(id("pools"));
+  assert.match(await p.textContent(id("notice")), /"tfsa1" was ticked under "Backs the margin"/);
+  assert.equal(await p.isChecked(id("acct-collateral-0")), false);
+  await p.check(id("acct-collateral-0"));
+  await p.fill(id("acct-name-0"), "mine");
+  await p.press(id("acct-name-0"), "Tab");
+  assert.equal(await p.inputValue(id("acct-name-0")), "mine");
+  assert.equal(await p.isChecked(id("acct-collateral-0")), true);
+  await p.waitForFunction(() => !/collateral names/.test(document.body.textContent));
+  await p.waitForSelector(id("pools"));
+  await ctx.close();
+});
+
+test("the strategy list scrolls in its own box, no taller than the window leaves it, at any window size", async () => {
+  const ctx = await browser.newContext({ locale: "en-US", viewport: { width: 1180, height: 860 } });
+  const p = await ctx.newPage();
+  await p.goto(site.url);
+  await ready(p);
+  const [opened] = await Promise.all([ctx.waitForEvent("page"), p.click(id("signin-start"))]);
+  await opened.close();
+  await p.waitForSelector(id("signin-check"));
+  api.approve();
+  await p.waitForSelector(id("tab-book"), { timeout: 30000 });
+  await fetched(p);
+  if (!(await p.locator(id("catalogue")).count())) await p.click(id("acct-add"));
+  await p.waitForSelector(id("catalogue"));
+  // a list as long as the real one's
+  await p.evaluate((sel) => { const b = document.querySelector(`${sel} tbody`), rows = [...b.rows]; for (let i = 0; i < 25; i++) for (const r of rows) b.append(r.cloneNode(true)); }, id("catalogue"));
+  const look = () => p.evaluate((sel) => {
+    scrollTo(0, document.body.scrollHeight);
+    const b = document.querySelector(sel), at = b.getBoundingClientRect(), head = document.getElementById("strategies").getBoundingClientRect();
+    b.scrollTop = 400;
+    return { scrolls: b.scrollHeight > b.clientHeight, headIn: head.top >= 0, height: at.height, end: document.querySelector("footer").getBoundingClientRect().bottom <= innerHeight,
+             names: Math.abs(b.querySelector("th").getBoundingClientRect().top - at.top) < 3 };
+  }, id("catalogue-box"));
+  const heights = [];
+  for (const height of [860, 1000, 700, 2200]) {
+    await p.setViewportSize({ width: 1180, height });
+    await p.waitForTimeout(200);
+    const { height: h, ...got } = await look();
+    assert.deepEqual(got, { scrolls: true, headIn: true, end: true, names: true }, `${height}: ${h}`);
+    heights.push(h);
+    // it settles: nothing about it changes while nobody touches the page
+    const stirs = await p.evaluate((sel) => new Promise((r) => { let n = 0; const o = new MutationObserver((m) => { n += m.length; }); o.observe(document.querySelector(sel), { attributes: true }); setTimeout(() => { o.disconnect(); r(n); }, 500); }), id("catalogue-box"));
+    assert.equal(stirs, 0, `the list's box kept changing at ${height}`);
+    if (height === 2200) assert.ok(await p.evaluate(() => document.documentElement.scrollHeight <= innerHeight), "the page itself scrolls though the list has room");
+    if (height === 860 && process.env.SHOT) await p.screenshot({ path: process.env.SHOT.replace(/\.png$/, "-list.png") });
+  }
+  assert.ok(heights[1] > heights[0] && heights[0] > heights[2], String(heights));
   await ctx.close();
 });

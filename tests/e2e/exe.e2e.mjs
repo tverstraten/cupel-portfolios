@@ -40,7 +40,7 @@ async function start() {
   }
   assert.ok(browser, "the program's window never appeared");
   page = browser.contexts()[0].pages()[0];
-  await page.waitForSelector(`${id("core-status")}[data-status="ready"]`, { timeout: 120000 });
+  await page.waitForSelector(`${id("core-status")}[data-status="ready"]`, { timeout: 120000, state: "attached" });
 }
 
 // closed as a person closes it (the window's close button), then: gone, with nothing left running
@@ -76,7 +76,7 @@ test("the program starts, opens its window, its calculator runs inside it, and i
   assert.equal(running(), 1);
   assert.equal(await page.evaluate(() => "__TAURI_INTERNALS__" in window), true);
   assert.match(await page.evaluate(() => location.origin), /tauri\.localhost|^tauri:/);          // its own files, no server
-  assert.match(await page.textContent(id("core-status")), /The calculator is ready/);
+  assert.equal(await page.locator(id("splash")).count(), 0);
   assert.equal(api.requests.length, 0, "the program asked the API for something before anyone signed in");
   assert.equal(await page.evaluate(() => document.querySelectorAll("script[src^='http']").length), 0);
   assert.equal(await page.locator(id("signin-start")).count(), 1);
@@ -216,7 +216,6 @@ test("a portfolio is built in the real program, and what it held can be put back
 });
 
 test("the optimizer runs in the real program and sends nothing", { skip }, async () => {
-  await page.click(id("tab-optimize"));
   const before = api.requests.length;
   await page.click(id("opt-run"));
   await page.waitForSelector(id("opt-found"), { timeout: 400000 });

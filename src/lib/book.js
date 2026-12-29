@@ -65,6 +65,21 @@ export function removeRun(book, run) {
   return { ...book, holdings: book.holdings.filter((h) => h.run !== run) };
 }
 
+// an account given another name keeps its tick as one that backs the margin (`collateral` holds the names)
+export function renameAccount(book, i, name) {
+  const was = book.accounts[i].name;
+  const accounts = book.accounts.map((a, k) => (k === i ? { ...a, name } : a));
+  if (!book.collateral.includes(was)) return { ...book, accounts };
+  const shared = accounts.some((a) => a.name === was);
+  return { ...book, accounts, collateral: [...new Set([...book.collateral.filter((c) => shared || c !== was), name])] };
+}
+
+// names that back the margin and that no account has (kept by an app that did not follow a new name): dropped, and said
+export function fitCollateral(book) {
+  const gone = (book.collateral ?? []).filter((c) => !book.accounts.some((a) => a.name === c));
+  return { book: gone.length ? { ...book, collateral: book.collateral.filter((c) => !gone.includes(c)) } : book, gone };
+}
+
 // holdings whose pool the accounts no longer form (an account was removed): dropped, and said
 export function fitToPools(book, pools) {
   const keys = new Set(pools.pools.map(poolKey));

@@ -9,11 +9,14 @@ and the order things are taken in are that build's, so the same accounts and the
 
 The fitting itself is book.optimize's.
 """
+from itertools import combinations
+
 import numpy as np
 
 from . import book as B
 from .accounts import pool_label
 from .settings import CoreError
+from .stats import corr_of, cov_of, groups_of
 
 WINDOW_START = np.datetime64("2003-01-02")   # the samples' first day
 DUP_CORR = 0.99             # daily returns correlated at this or more: the same strategy twice
@@ -28,31 +31,6 @@ FLOOR = 1e-3                # the least of a strategy the first fit chose, in th
 
 def first_value(v):
     return v[int(np.argmax(~np.isnan(v)))]
-
-
-def cov_of(x):
-    """The rows' covariance; where a row is NaN (before it could be traded), over the days both rows have."""
-    if not np.isnan(x).any():
-        return np.atleast_2d(np.cov(x))
-    there = (~np.isnan(x)).astype(float)
-    y = np.nan_to_num(x - np.nanmean(x, axis=1, keepdims=True))
-    n = there @ there.T - 1
-    return np.where(n > 0, y @ y.T / np.where(n > 0, n, 1), 0.0)
-
-
-def corr_of(x):
-    c = cov_of(x)
-    sd = np.sqrt(np.diag(c))
-    return c / np.where(np.outer(sd, sd) > 0, np.outer(sd, sd), np.inf)
-
-
-def groups_of(corr, order, least):
-    """Greedy groups of rows correlated at `least` or more with their group's first, taken in `order`."""
-    groups = {}
-    for k in order:
-        head = next((h for h in groups if corr[k, h] >= least), None)
-        groups.setdefault(k if head is None else head, []).append(int(k))
-    return list(groups.values())
 
 
 def admit(s, extra, rel, say):
@@ -99,6 +77,27 @@ def admit(s, extra, rel, say):
     return [cand[i] for i in kept], days, v[kept]
 
 
+def pbo(returns, blocks=16):
+    """Probability of backtest overfitting (Bailey, Borwein, Lopez de Prado & Zhu), as cupel's 4_book.py pbo: the months
+    split into `blocks`, and for every half of them the strategy with the best Sharpe picked; the share of the splits where
+    that one ranks in the bottom half on the other half. `returns`: strategies x months."""
+    n = returns.shape[1] // blocks * blocks
+    if len(returns) < 2 or n < 2 * blocks:
+        return None
+    size = n // blocks
+    part = returns[:, :n].reshape(len(returns), blocks, size)
+    one, two = part.sum(2), (part ** 2).sum(2)
+    halves = np.array([[k in half for k in range(blocks)] for half in combinations(range(blocks), blocks // 2)], float).T
+    m = size * blocks // 2
+
+    def sharpe(pick):
+        mean = one @ pick / m
+        return mean / (np.sqrt(np.maximum(two @ pick / m - mean ** 2, 0)) + 1e-12)
+    inside, outside = sharpe(halves), sharpe(1 - halves)
+    best = outside[inside.argmax(0), np.arange(halves.shape[1])]
+    return float((((outside < best).sum(0) / (len(returns) - 1)) < 0.5).mean())
+
+
 def spec_of(s, extra, builder, cand, col_run, days, v):
     """The limits the fit keeps: the samples' own, and those on strategies with a short history."""
     spec = B.Spec(builder, col_run, [0] * len(col_run), len(cand), extra["margin_share"], MAX_DD)
@@ -124,11 +123,25 @@ def spec_of(s, extra, builder, cand, col_run, days, v):
     return spec
 
 
-def fit(s, units, days, pools, spec, rng, say):
+def counted(say, step, name, total):
+    """`say`, that also tells `step` how many of the fit's starts are done: it speaks once at each one's end."""
+    done = 0
+
+    def told(text, **k):
+        nonlocal done
+        done = min(done + 1, total)
+        say(text, **k)
+        step(name, done, total)
+    step(name, 0, total)
+    return told
+
+
+def fit(s, units, days, pools, spec, rng, say, step):
     """Step 3: (the weights of every column, whether they meet every limit)."""
     n = len(spec.lo)
     starts = [B.meet_tiers(s, x, pools, spec) for x in B.seeded_starts(s, pools, STARTS, rng)]
     keep, w0, floors = np.ones(len(pools), bool), starts[0], False
+    step("choose")
     while True:
         wk, ok = B.optimize(s, units[keep], days, pools[keep], [w0], spec.subset(keep), say=say)
         w = np.zeros(len(pools))
@@ -144,6 +157,7 @@ def fit(s, units, days, pools, spec, rng, say):
             m, base = pools[keep] == j, s.pool_share[s.pool_keys[j]]
             w0[m] = w0[m] * base / w0[m].sum() if w0[m].sum() > 0 else base / m.sum()
         say(f"{len(held)} strategies chosen: fitting their weights")
+    say = counted(say, step, "weights", STARTS)
     pk = pools[keep]
     more = [B.meet_tiers(s, x, pk, spec.subset(keep)) for x in B.seeded_starts(s, pk, STARTS - 1, rng)]
     wk, ok = B.optimize(s, units[keep], days, pk, [w[keep]] + more, spec.subset(keep), say=say)
@@ -152,9 +166,13 @@ def fit(s, units, days, pools, spec, rng, say):
     return w, ok
 
 
-def build(s, extra, rel, builder, seed, say):
-    """(the holdings, whether they meet every limit) for the accounts of `s`, by `builder`: withdrawal or cagr_dd."""
+def build(s, extra, rel, builder, seed, say, step=lambda *a: None):
+    """(the holdings, whether they meet every limit, what they were chosen from) for the accounts of `s`, by `builder`: withdrawal or cagr_dd.
+    `step(name[, done, total])` is told what it is at: compare, choose, weights."""
+    step("compare")
     cand, days, v = admit(s, extra, rel, say)
+    ends = v[:, B.month_ends(days)]
+    considered = {"candidates": len(cand), "overfitting": pbo(np.nan_to_num(ends[:, 1:] / ends[:, :-1] - 1))}
     cols, col_run = [], []
     for i, r in enumerate(cand):
         for j, k in enumerate(s.pool_keys):
@@ -166,6 +184,6 @@ def build(s, extra, rel, builder, seed, say):
             raise CoreError(f"no strategy graded B or better may be held in the {pool_label(k, s.ccy)} accounts")
     pools = np.array([j for _, j in cols])
     spec = spec_of(s, extra, builder, cand, col_run, days, v)
-    w, ok = fit(s, B.rebased(v[col_run]), days, pools, spec, np.random.default_rng(seed), say)
+    w, ok = fit(s, B.rebased(v[col_run]), days, pools, spec, np.random.default_rng(seed), say, step)
     return [{"run": rid, "sleeve": s.pool_keys[j][0], "lever": s.pool_keys[j][1], "weight": float(x)}
-            for (rid, j), x in zip(cols, w) if x > HELD], bool(ok)
+            for (rid, j), x in zip(cols, w) if x > HELD], bool(ok), considered

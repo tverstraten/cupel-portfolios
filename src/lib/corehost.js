@@ -18,11 +18,17 @@ from cupel_core.settings import CoreError
 
 _session = Session()
 _progress = None
+_stepped = None
 
 
 def _say(text, **_):
     if _progress is not None:
         _progress(str(text))
+
+
+def _step(name, done=0, total=0):
+    if _stepped is not None:
+        _stepped(name, done, total)
 
 
 def _clean(x):
@@ -49,10 +55,10 @@ CALLS = {
     "tax_defaults": lambda a: tax_defaults(a["country"]),
     "builders": lambda a: BUILDERS,
     "pools": lambda a: _session.pools(a["book"]),
-    "build": lambda a: _session.build(a["book"], a["builder"], say=_say),
-    "evaluate": lambda a: _session.evaluate(a["book"], detail=a.get("detail", True)),
+    "build": lambda a: _session.build(a["book"], a["builder"], say=_say, step=_step),
+    "evaluate": lambda a: _session.evaluate(a["book"], detail=a.get("detail", True), step=_step),
     "optimize": lambda a: _session.optimize(a["book"], a["builder"], a["runs"], starts=a.get("starts", 3),
-                                            max_dd=a.get("max_dd"), say=_say),
+                                            max_dd=a.get("max_dd"), say=_say, step=_step),
     "self_check": lambda a: _session.self_check(a["cases"]),
 }
 
@@ -65,7 +71,8 @@ def call(name, payload):
 `;
 
 // `loadPyodide`: Pyodide's own; `indexURL`: where its files and the packages are; `coreFiles`: async () => [[name,
-// Uint8Array]] of cupel_core's files; `onProgress`: what the core says while it works (the optimizer's starts).
+// Uint8Array]] of cupel_core's files; `onProgress`: what the core says while it works: a line of
+// text (the optimizer's starts), or {step, done, total}, what it is at.
 export async function createCore({ loadPyodide, indexURL, coreFiles, onProgress = () => {} }) {
   const t0 = Date.now();
   const py = await loadPyodide({ indexURL, stdout: () => {}, stderr: () => {} });
@@ -74,6 +81,7 @@ export async function createCore({ loadPyodide, indexURL, coreFiles, onProgress 
   for (const [name, bytes] of await coreFiles()) py.FS.writeFile(`/core/cupel_core/${name}`, bytes);
   py.runPython(BOOT);
   py.globals.set("_progress", (text) => onProgress(text));
+  py.globals.set("_stepped", (step, done, total) => onProgress({ step, done, total }));
   const pyCall = py.globals.get("call");
   const call = (name, payload = {}) => {
     const out = JSON.parse(pyCall(name, JSON.stringify(payload)));

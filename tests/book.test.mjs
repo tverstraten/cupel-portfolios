@@ -2,7 +2,7 @@
 // back, a book saved to a file and opened again, a file that is not one refused in words, and the API's answers.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { exportBook, fitToPools, fromPool, importBook, newBook, poolTotals, setHolding, strategies, toPool } from "../src/lib/book.js";
+import { exportBook, fitCollateral, fitToPools, fromPool, importBook, newBook, poolTotals, renameAccount, setHolding, strategies, toPool } from "../src/lib/book.js";
 import { fileName } from "../src/lib/savefile.js";
 import { STRINGS } from "../src/lib/strings.js";
 import { EXPECTED } from "./helpers.mjs";
@@ -63,4 +63,13 @@ test("the catalogue has one row a strategy: its own rule's backtest in each curr
 test("a file's name is one Windows and macOS accept", () => {
   assert.equal(fileName('My: "plan" / 2027?.'), "My plan 2027.cupel-book.json");
   assert.equal(fileName(""), "cupel.cupel-book.json");
+});
+
+test("an account that backs the margin still does under a new name; a name no account has is dropped", () => {
+  const b = { ...newBook("CA"), accounts: [{ name: "tfsa1" }, { name: "margin" }], collateral: ["tfsa1", "margin"] };
+  assert.deepEqual(renameAccount(b, 0, "tfsa todd").collateral, ["margin", "tfsa todd"]);
+  assert.deepEqual(renameAccount({ ...b, collateral: ["margin"] }, 0, "x").collateral, ["margin"]);
+  const old = { ...b, accounts: [{ name: "tfsa todd" }, { name: "margin" }] };
+  assert.deepEqual([fitCollateral(old).gone, fitCollateral(old).book.collateral], [["tfsa1"], ["margin"]]);
+  assert.equal(fitCollateral(b).book, b);
 });

@@ -10,11 +10,14 @@ import numpy as np
 from . import book as B
 from .accounts import pool_label
 from .settings import CoreError
-from .stats import stats, under_water, worst_fall
+from .stats import MOVES_WITH, corr_of, groups_of, measures, stats, under_water, worst_fall
 from .tax import after_tax
 
 CASH = "cash"          # the part of a pool that is not invested: held as cash, earning nothing
 QS = (0.05, 0.25, 0.5, 0.75, 0.95)
+RESAMPLES, RESAMPLE_SEED = 1000, 20261001       # a contribution's 90% band: paired resamples of the futures
+# a run's figures as the release keeps them (measured by cupel's database), by `measures`' names
+KEPT = ("cagr", "sortino", "max_dd", "total_return", "sharpe", "volatility", "calmar", "under_days", "positive_months")
 
 
 def book_arrays(s, rel, holdings, window=None):
@@ -78,6 +81,53 @@ def joins_of(rel, holdings, days):
     return sorted(out.values(), key=lambda j: (j["tradable_from"], j["run"]))
 
 
+def tradable_of(rel, holdings, days):
+    """How much of the mix could really be traded over the window, as a sample portfolio's page says it (4_book.py
+    tradable_share): {"steps": from each day it changes, the shares really tradable (traded), standing on simulated years
+    (simulated) and held by the others instead (filled); "average": the same over the window by days; "late": each
+    strategy that could not be traded on the first day}."""
+    first, week = days[0], np.timedelta64(7, "D")
+    by = {}
+    for h in holdings:
+        by[h["run"]] = by.get(h["run"], 0.0) + max(h["weight"], 0.0)
+    total = sum(by.values())
+    if total <= 0:
+        return None
+    share = {r: w / total for r, w in by.items() if w > 0}
+    real = {r: first if rel.curve(r)[0][0] <= first + week else rel.curve(r)[0][0] for r in share}
+    sim = {r: max(first, rel.simulated[r][0][0]) if r in rel.simulated and real[r] > first else real[r] for r in share}
+    sim = {r: first if d <= first + week else d for r, d in sim.items()}
+    steps = []
+    for d in sorted({first, *real.values(), *sim.values()}):
+        traded = float(sum(share[r] for r in share if real[r] <= d))
+        simulated = float(sum(share[r] for r in share if sim[r] <= d < real[r]))
+        steps.append({"from": str(d), "traded": traded, "simulated": simulated, "filled": max(0.0, 1 - traded - simulated)})
+    ends = [np.datetime64(x["from"]) for x in steps[1:]] + [days[-1]]
+    n = [float((e - np.datetime64(x["from"])).astype(int)) for x, e in zip(steps, ends)]
+    return {"steps": steps,
+            "average": {k: sum(x[k] * t for x, t in zip(steps, n)) / sum(n) for k in ("traded", "simulated", "filled")},
+            "late": [{"run": r, "name": rel.runs[r]["name"], "sleeve": rel.runs[r]["sleeve"], "share": share[r],
+                      "tradable_from": str(real[r]), "simulated_from": str(sim[r]) if sim[r] < real[r] else None}
+                     for r in sorted(share, key=lambda r: (real[r], r)) if real[r] > first]}
+
+
+def strategies_of(s, rel, holdings):
+    """Each strategy held, once, in every account together: its share of the capital, its amount, and its own backtest's
+    figures, in its own currency over its whole history (those the release keeps; the others measured here)."""
+    by = {}
+    for h in holdings:
+        by[h["run"]] = by.get(h["run"], 0.0) + h["weight"]
+    out = []
+    for r in sorted(by, key=lambda r: (-by[r], r)):
+        run = rel.runs[r]
+        days, eq, _ = rel.curve(r)
+        m = measures(eq, days) or {}
+        m.update({k: run[k] for k in KEPT if run.get(k) is not None})
+        out.append({"run": r, "name": run["name"], "sleeve": run["sleeve"], "weight": by[r], "amount": by[r] * s.book_cad,
+                    "grade": run.get("grade"), "fills": run.get("fills"), "fees": run.get("fees"), "figures": m})
+    return out
+
+
 def with_cash(s, units, pools, w, mfac):
     """The arrays with one more column per pool that is not fully invested: its cash, flat, at the weight left
     over. Returns (units, pools, w, mfac, {pool index: the cash share})."""
@@ -114,6 +164,18 @@ def fan(s, r, annual, start=1.0, qs=QS, paths=None):
                             ruined=float((srt <= 0).mean()),
                             withdrawal=float(annual * (1 + s.mc_inflation) ** (year - 1))))
     return out
+
+
+def whole_dollars(share, start):
+    """The withdrawal `share` as the website's Monte Carlo finds it (web/lib/montecarlo.js safeWithdrawal), in whole
+    dollars rounded down, as a share of `start`: a future on the very edge of running out is drawn there the same way."""
+    most, lo, hi = share * start, 0.0, float(start)
+    while hi <= 16 * start and hi <= most:
+        hi *= 2
+    while hi - lo > 1:
+        mid = (lo + hi) / 2
+        lo, hi = (mid, hi) if mid <= most else (lo, mid)
+    return np.floor(lo) / start
 
 
 def breaks(s, extra, rel, holdings, w, pools, book):
@@ -158,13 +220,15 @@ def measure(s, units, days, pools, w, mfac, paths=None):
     return book, eq, r, B.withdrawal(s, r, paths)
 
 
-def evaluate(s, extra, rel, holdings, window=None, detail=True, tax=None):
+def evaluate(s, extra, rel, holdings, window=None, detail=True, tax=None, step=lambda *a: None):
     """The book as given: its curve and figures, its withdrawal and its range of futures, what each holding adds,
     what moving each weight does, and every rule it breaks. `tax`: (country, rates), and `after_tax` says what is
-    left once the accounts' taxes are paid (tax.py); every other figure is before tax.
+    left once the accounts' taxes are paid (tax.py); every other figure is before tax. `step(name[, done, total])` is told
+    what it is at: figures, then each holding.
 
     Returns a dict of plain values (lists, numbers, strings): what a screen shows, and what is compared when the
     same book is computed in two places."""
+    step("figures")
     holdings = [dict(h, weight=float(h["weight"])) for h in holdings]
     days, units, pools, mfac = book_arrays(s, rel, holdings, window)
     w = np.array([h["weight"] for h in holdings])
@@ -179,6 +243,10 @@ def evaluate(s, extra, rel, holdings, window=None, detail=True, tax=None):
            "first_day": str(days[0]), "last_day": str(days[-1]), "days": int(len(days)),
            "cash": {pool_label(s.pool_keys[j], s.ccy): share for j, share in cash.items()},
            "joins": joins_of(rel, holdings, days),
+           "tradable": tradable_of(rel, holdings, days), "strategies": strategies_of(s, rel, holdings),
+           "invested": float(np.clip(w, 0, None).sum()) * s.book_cad, "borrowed": max(0.0, float(sum(
+               np.clip(w[pools == j], 0, None).sum() - s.pool_share[k] for j, k in enumerate(s.pool_keys)
+               if np.clip(w[pools == j], 0, None).sum() > s.pool_share[k]))) * s.book_cad,
            "breaks": broken,
            "labels": ["hindsight experiment: fixed weights replayed over the past, chosen knowing it",
                       "strategy weights are not orders, and a curve scaled to a balance is a standardized model"]}
@@ -192,29 +260,37 @@ def evaluate(s, extra, rel, holdings, window=None, detail=True, tax=None):
                under_water_days=longest, under_water_from=str(span[0]), under_water_to=str(span[1]),
                worst_fall=fall, worst_fall_from=fall_from, worst_fall_to=fall_to,
                curve={"days": [str(d) for d in days], "equity": (eq * s.book_cad).tolist()},
+               figures=measures(eq, days),
                final=float(eq[-1] * s.book_cad))
     if tax:
         out["after_tax"] = after_tax(s, extra, rel, *tax, holdings, book, w2, p2, paths if wd is not None else None, cg)
     if wd is None:
         out["withdrawal"] = None
         return out
+    months = days[B.month_ends(days)].astype("datetime64[M]")
     out.update(withdrawal=wd, withdrawal_amount=wd * s.book_cad,
                withdrawal_flat=B.withdrawal(s, r, inflation=0.0),
                monte_carlo={"years": s.mc_years, "ruin": s.mc_ruin, "inflation": s.mc_inflation, "paths": s.mc_paths,
-                            "months": int(len(r)), "fan": fan(s, r, wd * s.book_cad, s.book_cad, paths=paths)})
+                            "months": int(len(r)), "from": str(months[1]), "to": str(months[-1]),
+                            "ruin_none": float((np.cumprod(1 + r[paths.idx], axis=1).min(axis=1) <= 0).mean()), "fan": fan(s, r, whole_dollars(wd, s.book_cad) * s.book_cad, s.book_cad, paths=paths)})
     if not detail:
         return out
 
-    def without(i):
-        # the book without holding i: its weight spread over the rest of its pool in proportion (cash, if alone)
-        keep = np.arange(n) != i
+    def months_without(gone):
+        # the monthly returns and the withdrawal of the book without the holdings `gone`: their weight spread over the rest
+        # of their pools in proportion (cash, where nothing is left)
+        keep = ~np.isin(np.arange(n), gone)
         wk = np.clip(w[keep], 0, None).copy()
-        same = pools[keep] == pools[i]
-        tot = wk[same].sum()
-        if tot > 0:
-            wk[same] *= (tot + max(w[i], 0)) / tot
+        for j in {int(pools[i]) for i in gone}:
+            same = pools[keep] == j
+            tot = wk[same].sum()
+            if tot > 0:
+                wk[same] *= (tot + sum(max(w[i], 0) for i in gone if pools[i] == j)) / tot
         a = with_cash(s, units[keep], pools[keep], wk, mfac[keep])
-        return measure(s, a[0], days, a[1], a[2], a[3], paths)[3]
+        return measure(s, a[0], days, a[1], a[2], a[3], paths)[2:]
+
+    def without(i):
+        return months_without([i])[1]
 
     def moved(i, by):
         # holding i moved by `by` of the capital, the rest of its pool moved the other way in proportion
@@ -233,6 +309,7 @@ def evaluate(s, extra, rel, holdings, window=None, detail=True, tax=None):
 
     per = []
     for i, h in enumerate(holdings):
+        step("each", i, n)
         gone = without(i) if n > 1 else None
         up, down = moved(i, 0.05), moved(i, -0.05)
         per.append({"run": h["run"], "sleeve": h["sleeve"], "lever": bool(h["lever"]), "weight": h["weight"],
@@ -240,4 +317,36 @@ def evaluate(s, extra, rel, holdings, window=None, detail=True, tax=None):
                     "adds": None if gone is None else wd - gone,          # to the withdrawal, a share of the capital
                     "plus_5": None if up is None else up - wd, "minus_5": None if down is None else down - wd})
     out["holdings"] = per
+
+    # what each strategy adds, in every account together, with the spread the imagined futures leave in it, and what it adds
+    # with those it moves with
+    rows, runs = out["strategies"], [h["run"] for h in holdings]
+    k_ruin = int(s.mc_ruin * s.mc_paths)
+    drawn = np.random.default_rng(RESAMPLE_SEED).integers(0, s.mc_paths, (RESAMPLES, s.mc_paths))
+    at_ruin = lambda W: np.partition(W[drawn], k_ruin, axis=1)[:, k_ruin]  # noqa: E731
+    whole = at_ruin(paths.per_path(r)[0])
+    first = {rid: runs.index(rid) for rid in runs}
+    growth = np.diff(np.log(B.rebased(np.array([B.asof(days, *rel.with_simulated(x["run"])) for x in rows])
+                                      * np.array([B.asof(days, rel.fx_days, rel.fx_vals) if x["sleeve"] == "USD" and s.ccy == "CAD"
+                                                  else np.ones(len(days)) for x in rows]))), axis=1)
+    order = sorted(range(len(rows)), key=lambda i: -units[first[rows[i]["run"]]][-1])
+    groups = groups_of(corr_of(growth), order, MOVES_WITH)
+    done = {}
+
+    def removed(of):
+        key = frozenset(of)
+        if key not in done:
+            gone = [i for i, rid in enumerate(runs) if rid in key]
+            done[key] = months_without(gone) if len(gone) < n else (None, None)
+        return done[key]
+    for i, x in enumerate(rows):
+        r1, w1 = removed([x["run"]])
+        if w1 is not None:
+            lo, hi = np.quantile(whole - at_ruin(paths.per_path(r1)[0]), [0.05, 0.95])
+            x.update(adds=wd - w1, adds_lo=float(lo), adds_hi=float(hi))
+        else:
+            x.update(adds=None, adds_lo=None, adds_hi=None)
+        with_it = next(g for g in groups if i in g)
+        w2 = removed([rows[k]["run"] for k in with_it])[1]
+        x.update(moves_with=len(with_it), together_adds=None if w2 is None else wd - w2)
     return out

@@ -70,7 +70,7 @@ test("the API paths are the sign-in and the release, and nothing of the user's i
   // the token goes in the Authorization header and nowhere else: never in an address
   assert.ok(!/\$\{[^}]*tok/.test(src.replace(/`Bearer \$\{tok\}`/, "")), "the token is put somewhere other than the header");
   // the only places a request is made: the API client; nothing else in the app calls fetch on an address of its own making
-  for (const f of ["App.jsx", "Charts.jsx", "lib/book.js", "lib/release.js", "lib/store.js", "lib/strings.js", "lib/corehost.js", "lib/core.js", "lib/browser.js", "lib/savefile.js", "Flyover.jsx"]) {
+  for (const f of ["App.jsx", "Charts.jsx", "lib/book.js", "lib/release.js", "lib/store.js", "lib/strings.js", "lib/corehost.js", "lib/core.js", "lib/browser.js", "lib/savefile.js", "Flyover.jsx", "Working.jsx"]) {
     assert.ok(!/\bfetch\(|XMLHttpRequest|WebSocket|sendBeacon/.test(fs.readFileSync(path.join(APP, "src", f), "utf8")), `${f} makes a request of its own`);
   }
 });
