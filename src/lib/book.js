@@ -80,6 +80,11 @@ export function fitCollateral(book) {
   return { book: gone.length ? { ...book, collateral: book.collateral.filter((c) => !gone.includes(c)) } : book, gone };
 }
 
+// the book with what each account is to convert to US dollars ({name: amount}; an account not named converts nothing)
+export function convertBook(book, convert) {
+  return { ...book, accounts: book.accounts.map((a) => ({ ...a, convert: convert?.[a.name] ?? 0 })) };
+}
+
 // holdings whose pool the accounts no longer form (an account was removed): dropped, and said
 export function fitToPools(book, pools) {
   const keys = new Set(pools.pools.map(poolKey));
@@ -104,7 +109,8 @@ export function importBook(text) {
   const b = f.book;
   const num = (x) => typeof x === "number" && Number.isFinite(x);
   const ok = b && typeof b === "object" && ["CA", "US"].includes(b.country) && Array.isArray(b.accounts) && Array.isArray(b.holdings)
-    && b.accounts.every((a) => typeof a.name === "string" && typeof a.type === "string" && num(a.balance))
+    && b.accounts.every((a) => typeof a.name === "string" && typeof a.type === "string" && num(a.balance)
+      && [a.usd, a.convert].every((x) => x === undefined || num(x)))
     && b.holdings.every((h) => Number.isInteger(h.run) && ["CAD", "USD"].includes(h.sleeve) && typeof h.lever === "boolean" && num(h.weight));
   const taxed = b?.tax === undefined || (b.tax && typeof b.tax === "object" && Object.values(b.tax).every(num));
   if (!ok || !taxed) throw new Error("import.shape");

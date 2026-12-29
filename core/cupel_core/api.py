@@ -11,6 +11,7 @@ import numpy as np
 
 from . import book as B, pick
 from .accounts import ACCOUNT_TYPES, CURRENCY, account, book_settings, pool_label
+from .convert import CAD, Convert, may, settle
 from .evaluate import book_arrays, evaluate
 from .release import Release
 from .settings import CoreError
@@ -42,8 +43,19 @@ def settings_of(book, rates):
     country = book.get("country", "CA")
     if country not in CURRENCY:
         raise CoreError(f"cupel covers Canada and the United States, not {country!r}")
-    accounts = [account(a["name"], a["type"], a["balance"], a.get("usd", 0), a.get("fx_fee", 0), country)
-                for a in book.get("accounts", [])]
+    fee = float(book.get("convert_fee") or 0)
+    if not 0 <= fee < 1:
+        raise CoreError("the cost of converting is a share between 0 and 1")
+
+    def entered(a):
+        # what is to be converted joins what is held in US dollars already, and alone pays the conversion's cost
+        usd, more, cost = float(a.get("usd") or 0), float(a.get("convert") or 0), float(a.get("fx_fee") or 0)
+        if country == "US" or not more:
+            return account(a["name"], a["type"], a["balance"], usd, cost, country)
+        if more < 0 or usd + more > float(a["balance"]) + 0.005:
+            raise CoreError(f"{a['name']}: what is converted is between nothing and its Canadian dollars")
+        return account(a["name"], a["type"], a["balance"], min(usd + more, float(a["balance"])), (usd * cost + more * fee) / (usd + more), country)
+    accounts = [entered(a) for a in book.get("accounts", [])]
     names = [a[0] for a in accounts]
     if len(set(names)) != len(names):
         raise CoreError("two accounts have the same name")
@@ -55,6 +67,12 @@ def settings_of(book, rates):
                          collateral=collateral, rebalance=book.get("rebalance", "M"), years=int(book.get("years", 30)),
                          ruin=float(book.get("ruin", 0.05)), inflation=float(book.get("inflation", 0.02)),
                          ccy=CURRENCY[country])
+
+
+def converted_of(extra, conv):
+    """{account: the Canadian dollars of it to convert}, from the settings a fit ended under."""
+    was = {a[0]: a[5] for a in conv.extra["accounts"]}
+    return {a[0]: round(a[5] - was[a[0]], 2) for a in extra["accounts"] if a[5] - was[a[0]] > 0.005}
 
 
 class Session:
@@ -77,11 +95,33 @@ class Session:
     def catalogue(self):
         return self._release().catalogue()
 
+    def mechanisms(self):
+        return self._release().mechanisms()
+
+    def rule(self, run):
+        return self._release().rule(run)
+
+    def open_usd(self, book, part=0.10):
+        """US dollars for a book that holds none, so that a US strategy can be added to it: {accounts: {name: the
+        Canadian dollars to convert}, holdings: those it has, each still the same part of its own pool}."""
+        rates = self._release().rates
+        conv = Convert(book, lambda b: settings_of(b, rates))
+        x = min(conv.most, round(part * conv.extra["pools"].get(CAD, {"cad": 0})["cad"], -2) or conv.most)
+        if not x > 0:
+            raise CoreError("none of these accounts may convert Canadian dollars to US dollars")
+        s, _ = settings_of(book, rates)
+        s2, extra2 = conv.fixed(x)
+        key = lambda h: (h["sleeve"], bool(h["lever"]))  # noqa: E731
+        return {"accounts": converted_of(extra2, conv),
+                "holdings": [dict(h, weight=h["weight"] / s.pool_share[key(h)] * s2.pool_share[key(h)])
+                             for h in book.get("holdings", []) if key(h) in s.pool_share and key(h) in s2.pool_share]}
+
     def pools(self, book):
         """The pools the book's accounts form: what a screen shows before anything is held."""
         rel = self._release()
         s, extra = settings_of(book, rel.rates)
         return {"currency": s.ccy, "capital": s.book_cad, "margin_most": extra["margin_cad"],
+                "may_convert": {a["name"]: float(a["balance"]) - float(a.get("usd") or 0) for a in book.get("accounts", []) if may(book, a)},
                 "pools": [{"sleeve": k[0], "lever": k[1], "label": pool_label(k, s.ccy), "share": s.pool_share[k],
                            "amount": extra["pools"][k]["cad"], "may_short": extra["pools"][k]["may_short"],
                            "accounts": extra["pools"][k]["accounts"]} for k in s.pool_keys]}
@@ -105,13 +145,22 @@ class Session:
         if builder == "cagr_dd" and not (max_dd and 0 < float(max_dd) < 1):
             raise CoreError("the cagr_dd builder needs max_dd, the worst fall allowed, as a share (0.25)")
         rel = self._release()
-        s, extra = settings_of(book, rel.rates)
+        conv = Convert(book, lambda b: settings_of(b, rel.rates))
+        s, extra = conv.open()
         runs = list(dict.fromkeys(int(r) for r in runs))
         if not runs:
             raise CoreError("no strategies were given to choose among")
         for rid in runs:
             if rid not in rel.runs:
                 raise CoreError(f"run {rid} is not in this release (as of {rel.as_of})")
+
+        if s.flex is not None:
+            # with no strategy of one of the currencies there is nothing to choose: as they are, or all of it
+            has = {rel.runs[rid]["sleeve"] for rid in runs}
+            if "USD" not in has:
+                s, extra = conv.fixed(0)
+            elif "CAD" not in has and s.flex.most >= s.flex.cad_share - 1e-9:
+                s, extra = conv.fixed(conv.most)
 
         def columns(of):
             cols, col_run = [], []
@@ -153,6 +202,15 @@ class Session:
                                 f"{extra['pools'][k]['cad']:,.2f} {s.ccy} has nothing to hold")
         days, units, pools, mfac = book_arrays(s, rel, cols)
         if builder == "equal":
+            if s.flex is not None:
+                # as many dollars for each strategy in either currency as the conversion allows
+                n = {k: sum((c["sleeve"], c["lever"]) == k for c in cols) for k in (s.flex.cad, s.flex.usd)}
+                all_of = s.flex.cad_share + s.flex.usd_share
+                part = (all_of * n[s.flex.usd] / sum(n.values()) - s.flex.usd_share) / s.flex.most
+                near = conv.at(s, min(1.0, max(0.0, part)))
+                s2, extra = conv.fixed(conv.chosen(s, pools, B.equal_weights(near, pools)))
+                keep, pools, _ = settle(s, pools, np.ones(len(cols)), s2)
+                s, cols, pools = s2, [cols[i] for i in keep], np.array(pools)
             w, feasible = B.equal_weights(s, pools), True
         else:
             spec = B.Spec(builder, col_run, [0] * len(cols), len(runs), extra["margin_share"],
@@ -165,11 +223,16 @@ class Session:
             if limited:
                 spec.caps = [(limited, B.YOUNG_TOGETHER)]
             rng = np.random.default_rng(SEED)
-            w0 = [B.meet_tiers(s, x, pools, spec) for x in B.seeded_starts(s, pools, max(1, int(starts)), rng)]
+            w0 = [B.meet_tiers(s, x, pools, spec) for x in pick.starts_of(conv, s, pools, max(1, int(starts)), rng)]
             w, feasible = B.optimize(s, units, days, pools, w0, spec,
                                      say=pick.counted(say or (lambda *a, **k: None), step or (lambda *a: None), "weights", len(w0)))
+            if s.flex is not None:
+                s, extra, keep, w, feasible = pick.converted(conv, s, units, days, pools, w, spec, say or (lambda *a, **k: None))
+                cols = [cols[i] for i in keep]
         held = [dict(c, weight=float(x)) for c, x in zip(cols, w) if x > HELD]
-        return {"builder": builder, "feasible": bool(feasible), "holdings": held, "left_out": left_out,
+        convert = converted_of(extra, conv)
+        after = dict(conv.book, accounts=[dict(a, convert=convert.get(a["name"], 0)) for a in conv.book["accounts"]])
+        return {"convert": convert, "pools": self.pools(after)["pools"], "builder": builder, "feasible": bool(feasible), "holdings": held, "left_out": left_out,
                 "evaluation": evaluate(s, extra, rel, held, detail=False),
                 "note": "fitted to these accounts and this list as given; cupel's own examples add screens and limits"}
 
@@ -179,9 +242,9 @@ class Session:
         if builder not in ("withdrawal", "cagr_dd"):
             raise CoreError(f"a portfolio is built for withdrawal or cagr_dd, not {builder!r}")
         rel = self._release()
-        s, extra = settings_of(book, rel.rates)
-        held, ok, considered = pick.build(s, extra, rel, builder, SEED, say or (lambda *a, **k: None), step or (lambda *a: None))
-        return {"builder": builder, "holdings": held, "feasible": ok, "considered": considered}
+        conv = Convert(book, lambda b: settings_of(b, rel.rates))
+        held, ok, considered, extra = pick.build(conv, rel, builder, SEED, say or (lambda *a, **k: None), step or (lambda *a: None))
+        return {"convert": converted_of(extra, conv), "builder": builder, "holdings": held, "feasible": ok, "considered": considered}
 
     def self_check(self, cases):
         """Each reference case computed here and compared with the figures stored for it: [{name, ok, differences}].

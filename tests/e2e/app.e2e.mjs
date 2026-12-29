@@ -71,7 +71,7 @@ const apiPaths = (server, from = 0) => server.requests.slice(from).filter((r) =>
 // A person signs in: Sign in pressed in the app, the browser opening on cupel's page, and (signed in to cupel there)
 // the sign-in approved. Returns the page the app opened and the sign-in as cupel holds it.
 async function signIn(p = page, server = api, who) {
-  const [opened] = await Promise.all([context.waitForEvent("page"), p.click(id("signin-start"))]);
+  const [opened] = await Promise.all([p.context().waitForEvent("page"), p.click(id("signin-start"))]);
   await p.waitForSelector(id("signin-check"));
   const login = server.logins.at(-1);
   const address = opened.url();
@@ -509,6 +509,84 @@ test("the amounts for the strategies held are found as expected, and the search 
   await own.close();
 });
 
+test("all in Canadian dollars: a portfolio built converts some to US dollars, says so, and it can be changed or put back", async () => {
+  const own = await browser.newContext({ locale: "en-CA" }), p = await own.newPage();
+  await p.goto(site.url);
+  await ready(p);
+  await signIn(p);
+  await p.click(id("tab-book"));
+  await p.click(id("acct-add"));
+  await p.selectOption(id("acct-type-0"), "RRSP");
+  await p.fill(id("acct-name-0"), "RRSP");
+  await p.fill(id("acct-balance-0"), "400000");
+  await p.waitForSelector(id("acct-convert-0"));
+  assert.equal(await p.locator(id("convert-todo")).count(), 0);
+  // a US strategy can be added though no US dollars are held: a tenth is converted for it
+  await p.click(id("add-101-CAD-0"));
+  await p.fill(id("weight-101-CAD-0"), "100");
+  await p.click(id("add-usd-201"));
+  await p.waitForSelector(id("weight-201-USD-0"));
+  assert.equal(await p.inputValue(id("acct-convert-0")), "40000");
+  await p.waitForFunction((sel) => document.querySelector(sel).value === "100", id("weight-101-CAD-0"));
+  // built: the amount is the fit's, and said
+  await p.click(id("auto-build"));
+  await p.waitForSelector(id("auto-built"), { timeout: 300000 });
+  await p.waitForFunction((sel) => !document.querySelector(sel), id("stop"), { timeout: 120000 });
+  const got = Number(await p.inputValue(id("acct-convert-0")));
+  assert.ok(got > 40000 && got <= 400000, `${got} converted`);
+  assert.match(await p.textContent(id("convert-todo")), /CAD in RRSP/);
+  if (process.env.SHOT) await p.screenshot({ path: process.env.SHOT.replace(/\.png$/, "-convert.png"), fullPage: true });
+  for (const x of await p.locator(`${id("pool-totals")} li`).allTextContents()) assert.match(x, /100\.0% of its money/);
+  await p.click(id("tab-results"));
+  assert.equal(await p.locator(id("no-breaks")).count(), 1);
+  await p.click(id("tab-book"));
+  await p.click(id("auto-undo"));
+  await p.waitForFunction((sel) => document.querySelector(sel).value === "40000", id("acct-convert-0"));
+  // an account that may not convert is left as it is
+  await p.uncheck(id("acct-may-0"));
+  await p.waitForFunction((sel) => !document.querySelector(sel), id("acct-convert-0"));
+  assert.equal(await p.locator(id("convert-todo")).count(), 0);
+  await own.close();
+});
+
+test("the strategies are searched as on the website: filters, shortcuts, kinds, sorting, pages and the rule", async () => {
+  const own = await browser.newContext({ locale: "en-CA" }), p = await own.newPage();
+  await p.goto(site.url);
+  await ready(p);
+  await signIn(p);
+  await p.click(id("tab-book"));
+  await p.click(id("acct-add"));
+  await p.waitForSelector(id("catalogue"));
+  const names = () => p.locator(`${id("catalogue")} tbody td.name`).allTextContents();
+  assert.equal((await names()).length, 13);
+  await p.click(id("cat-more"));
+  await p.click(`${id("cat-style-behavioural")} summary`);
+  await p.check(id("cat-style-behavioural-momentum"));
+  assert.deepEqual((await names()).sort(), ["Canadian momentum rotation", "US leveraged trend", "US long/short momentum", "US trend following"]);   // and its form, trend following
+  await p.keyboard.press("Escape");
+  if (process.env.SHOT) await p.screenshot({ path: process.env.SHOT.replace(/\.png$/, "-search.png"), fullPage: true });
+  await p.click(id("cat-clear"));
+  await p.fill(id("cat-cagr-min"), "10");
+  const some = await names();
+  assert.ok(some.length > 0 && some.length < 13);
+  await p.click(id("cat-goal-canada"));
+  assert.ok((await names()).every((n) => n.startsWith("Canadian")));
+  assert.equal(await p.inputValue(id("cat-cagr-min")), "");
+  await p.click(id("cat-clear"));
+  await p.click(id("cat-sort-cagr"));
+  const grew = (await p.locator(`${id("catalogue")} tbody tr`).evaluateAll((rows) => rows.map((r) => Math.max(...[...r.querySelectorAll("td.n")].flatMap((c) => (/%$/.test(c.textContent) ? [parseFloat(c.textContent)] : [])).slice(0, 1)))));
+  assert.deepEqual(grew, [...grew].sort((a, b) => b - a));
+  await p.selectOption(id("cat-size"), "10");
+  assert.equal((await names()).length, 10);
+  await p.click(id("cat-page-next"));
+  assert.equal((await names()).length, 3);
+  assert.match(await p.textContent(id("cat-count")), /11 to 13 of 13/);
+  await p.fill(id("cat-search"), "index fund");
+  await p.click(id("cat-rule-101"));
+  await p.waitForFunction((sel) => /synthetic/.test(document.querySelector(sel)?.textContent ?? ""), id("cat-rule-text"));
+  await own.close();
+});
+
 test("an American's portfolio: US account types, US dollars, no margin settings, and results before and after tax", async () => {
   // a person who lives in the United States signs in to an app of their own
   const us = await browser.newContext({ locale: "en-US" });
@@ -626,6 +704,9 @@ test("everything a person can press, fill in or read a figure under has a flyove
   await p.waitForSelector(id("result-holdings"), { timeout: 180000 });
   for (const lang of ["en", "fr"]) {
     await p.selectOption(id("lang"), lang);
+    await p.click(id("tab-book"));
+    if (!(await p.locator(id("cat-filters")).count())) await p.click(id("cat-more"));       // the filters have their flyovers too
+    assert.deepEqual(await bare(), [], `${lang}, the filters`);
     for (const tab of ["book", "results", "data", "account"]) {
       await p.click(id(`tab-${tab}`));
       assert.deepEqual(await bare(), [], `${lang}, ${tab}`);

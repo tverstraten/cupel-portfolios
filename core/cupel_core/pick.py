@@ -15,6 +15,7 @@ import numpy as np
 
 from . import book as B
 from .accounts import pool_label
+from .convert import settle
 from .settings import CoreError
 from .stats import corr_of, cov_of, groups_of
 
@@ -136,10 +137,40 @@ def counted(say, step, name, total):
     return told
 
 
-def fit(s, units, days, pools, spec, rng, say, step):
+def starts_of(conv, s, pools, n, rng):
+    """`n` starts; with currency that may be converted, each from another part of it: half, almost none, almost all."""
+    if s.flex is None:
+        return B.seeded_starts(s, pools, n, rng)
+    out = []
+    for i in range(n):
+        near = conv.at(s, (0.5, 0.05, 0.95)[i % 3])
+        out.append(B.seeded_starts(near, pools, 1 if i == 0 else 2, rng)[-1])
+    return out
+
+
+def converted(conv, s, units, days, pools, w, spec, say):
+    """How much is converted once a fit has found it, and the mix fitted again from there under the ordinary settings:
+    (the settings, the rest, the columns left, their weights, whether they meet every limit)."""
+    x = conv.chosen(s, pools, w)
+    s2, extra2 = conv.fixed(x)
+    say(f"{x:,.0f} {s.ccy} converted to USD")
+    # of the strategies the fit holds, every account it may be held in
+    held = np.isin(spec.run, np.flatnonzero(np.bincount(spec.run, weights=w) > HELD))
+    keep, pools2, w2 = settle(s, pools, w, s2)
+    left = [n for n, i in enumerate(keep) if held[i]]
+    keep, pools2, w2 = ([x[n] for n in left] for x in (keep, pools2, w2))
+    mask = np.zeros(len(pools), bool)
+    mask[keep] = True
+    part = spec.subset(mask)
+    part.margin = extra2["margin_share"]
+    w, ok = B.optimize(s2, units[mask], days, np.array(pools2), [np.array(w2)], part, say=say)
+    return s2, extra2, keep, w, ok
+
+
+def fit(conv, s, units, days, pools, spec, rng, say, step):
     """Step 3: (the weights of every column, whether they meet every limit)."""
     n = len(spec.lo)
-    starts = [B.meet_tiers(s, x, pools, spec) for x in B.seeded_starts(s, pools, STARTS, rng)]
+    starts = [B.meet_tiers(s, x, pools, spec) for x in starts_of(conv, s, pools, STARTS, rng)]
     keep, w0, floors = np.ones(len(pools), bool), starts[0], False
     step("choose")
     while True:
@@ -154,25 +185,37 @@ def fit(s, units, days, pools, spec, rng, say, step):
         keep, floors = np.isin(spec.run, held), True
         w0 = w[keep].copy()
         for j in set(pools[keep].tolist()):
-            m, base = pools[keep] == j, s.pool_share[s.pool_keys[j]]
+            m = pools[keep] == j
+            # a pool without a fixed share keeps what the first fit gave it
+            moves = s.flex is not None and s.pool_keys[j] in (s.flex.cad, s.flex.usd)
+            base = w[pools == j].sum() if moves else s.pool_share[s.pool_keys[j]]
             w0[m] = w0[m] * base / w0[m].sum() if w0[m].sum() > 0 else base / m.sum()
         say(f"{len(held)} strategies chosen: fitting their weights")
     say = counted(say, step, "weights", STARTS)
     pk = pools[keep]
-    more = [B.meet_tiers(s, x, pk, spec.subset(keep)) for x in B.seeded_starts(s, pk, STARTS - 1, rng)]
+    more = [B.meet_tiers(s, x, pk, spec.subset(keep)) for x in
+            (B.seeded_starts(s, pk, STARTS - 1, rng) if s.flex is None else starts_of(conv, s, pk, STARTS, rng)[1:])]
     wk, ok = B.optimize(s, units[keep], days, pk, [w[keep]] + more, spec.subset(keep), say=say)
     w = np.zeros(len(pools))
     w[keep] = wk
     return w, ok
 
 
-def build(s, extra, rel, builder, seed, say, step=lambda *a: None):
-    """(the holdings, whether they meet every limit, what they were chosen from) for the accounts of `s`, by `builder`: withdrawal or cagr_dd.
+def build(conv, rel, builder, seed, say, step=lambda *a: None):
+    """(the holdings, whether they meet every limit, what they were chosen from, the settings' rest they are held under)
+    for the accounts of `conv`, by `builder`: withdrawal or cagr_dd. What may be converted to US dollars is, where that is better.
     `step(name[, done, total])` is told what it is at: compare, choose, weights."""
     step("compare")
+    s, extra = conv.open()
     cand, days, v = admit(s, extra, rel, say)
     ends = v[:, B.month_ends(days)]
     considered = {"candidates": len(cand), "overfitting": pbo(np.nan_to_num(ends[:, 1:] / ends[:, :-1] - 1))}
+    if s.flex is not None:
+        has = {r["sleeve"] for r in cand}
+        if "USD" not in has:
+            s, extra = conv.fixed(0)
+        elif "CAD" not in has and s.flex.most >= s.flex.cad_share - 1e-9:
+            s, extra = conv.fixed(conv.most)
     cols, col_run = [], []
     for i, r in enumerate(cand):
         for j, k in enumerate(s.pool_keys):
@@ -184,6 +227,11 @@ def build(s, extra, rel, builder, seed, say, step=lambda *a: None):
             raise CoreError(f"no strategy graded B or better may be held in the {pool_label(k, s.ccy)} accounts")
     pools = np.array([j for _, j in cols])
     spec = spec_of(s, extra, builder, cand, col_run, days, v)
-    w, ok = fit(s, B.rebased(v[col_run]), days, pools, spec, np.random.default_rng(seed), say, step)
-    return [{"run": rid, "sleeve": s.pool_keys[j][0], "lever": s.pool_keys[j][1], "weight": float(x)}
-            for (rid, j), x in zip(cols, w) if x > HELD], bool(ok), considered
+    units = B.rebased(v[col_run])
+    w, ok = fit(conv, s, units, days, pools, spec, np.random.default_rng(seed), say, step)
+    held = [(rid, s.pool_keys[j]) for rid, j in cols]
+    if s.flex is not None:
+        _, extra, keep, w, ok = converted(conv, s, units, days, pools, w, spec, say)
+        held = [held[i] for i in keep]
+    return [{"run": rid, "sleeve": k[0], "lever": k[1], "weight": float(x)}
+            for (rid, k), x in zip(held, w) if x > HELD], bool(ok), considered, extra

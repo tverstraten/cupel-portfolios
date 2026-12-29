@@ -10,7 +10,8 @@
 //
 // A release is over 5 GB, nearly all of it the strategies' days (equity/<first run>-<last run>.parquet). Those are
 // not fetched with the release: `partsOf` brings the ones a portfolio's strategies are in when it is worked out, and
-// they stay here. The parts the app does not read (edge/, mechanism/) are never fetched.
+// they stay here. Of edge/ and mechanism/ the app reads the two parts that say how each strategy works, to search by
+// (WORKS); the rest are never fetched.
 // A part the release in hand already has, with the same SHA-256, is copied and not downloaded again: an update
 // downloads the differences.
 
@@ -24,7 +25,8 @@ export async function sha256Hex(bytes) {
 const DAYS = /^equity\/(\d+)-(\d+)\.parquet$/;
 const CANDIDATES = /^candidates\/[A-Z]+\.parquet$/;         // what a portfolio is built from, by currency
 export const onDemand = (part) => DAYS.test(part) || CANDIDATES.test(part);
-const unread = (part) => /^(edge|mechanism)\//.test(part);
+const WORKS = new Set(["mechanism/mechanisms.parquet", "mechanism/strategy_mechanisms.parquet"]);
+const unread = (part) => /^(edge|mechanism)\//.test(part) && !WORKS.has(part);
 const atOnce = (p) => !onDemand(p.part) && !unread(p.part);
 
 const partPath = (id, part) => `releases/${id}/${part}`;
@@ -71,10 +73,12 @@ export async function inHand(store) {
 
 // the parts fetched with the release in hand, read back and checked again: Map(part -> bytes). Throws ReleaseError when a
 // part is missing or no longer matches (a damaged disk, a file changed by hand): the caller downloads again.
-export async function readParts(store, release) {
+// `whole` false: WORKS may be missing (kept by an app that did not fetch them); the core then says there are none.
+export async function readParts(store, release, whole = true) {
   const out = new Map();
   for (const p of release.manifest.parts.filter(atOnce)) {
     const bytes = await store.readBytes(partPath(release.release_id, p.part));
+    if (!bytes && !whole && WORKS.has(p.part)) continue;
     if (!bytes) throw new ReleaseError(`${p.part} of release ${release.release_id} is not on this machine`);
     if ((await sha256Hex(bytes)) !== p.sha256) throw new ReleaseError(`${p.part} of release ${release.release_id} no longer matches its checksum`);
     out.set(p.part, bytes);

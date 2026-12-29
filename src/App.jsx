@@ -4,9 +4,9 @@
 // (the data in hand and the self-check) and Account (who is signed in; sign out); and how much goes in each strategy (Optimize, on Portfolio), unless a build
 // has it switched off. Every word comes from src/lib/strings.js by its key; every figure comes from the core, through
 // src/lib/core.js. What each thing on a screen means is its flyover (data-tip; src/Flyover.jsx, src/lib/tips.js).
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { makeApi } from "./lib/api.js";
-import { exportBook, fitCollateral, fitToPools, fromPool, importBook, newBook, poolKey, poolTotals, renameAccount, setHolding, strategies, systemCountry, toPool } from "./lib/book.js";
+import { convertBook, exportBook, fitCollateral, fitToPools, fromPool, importBook, newBook, poolKey, poolTotals, renameAccount, setHolding, systemCountry, toPool } from "./lib/book.js";
 import { openInBrowser } from "./lib/browser.js";
 import { startCore } from "./lib/core.js";
 import { storeFromFolder } from "./lib/foldersource.js";
@@ -17,6 +17,7 @@ import { inTauri, openStore } from "./lib/store.js";
 import { LANGUAGES, formats, systemLanguage, translator } from "./lib/strings.js";
 import { falls, Fan, Line, Shares } from "./Charts.jsx";
 import { Btn, Flyover } from "./Flyover.jsx";
+import { Strategies } from "./Strategies.jsx";
 import { Splash, Working } from "./Working.jsx";
 
 // Tauri's own fetch where there is one (held to cupel's API by the app's permissions); the browser's otherwise
@@ -27,6 +28,8 @@ async function apiFetch() {
 
 const TABS = ["book", "results", "data", "account"];
 const NAV = { book: "nav.book", results: "nav.results", data: "nav.data", account: "nav.account" };
+// the account types that may convert Canadian dollars to US ones (core/cupel_core/convert.py ORDER)
+const MAY_CONVERT = ["RRSP", "LIF", "TFSA"];
 const TAKE_EVERY_MS = 1500;                 // how often the app asks whether its sign-in was approved
 
 export default function App() {
@@ -63,7 +66,7 @@ export default function App() {
   const opened = useRef(null), given = useRef(new Set());  // the release the core has, and which strategies' days
 
   const openRelease = useCallback(async (rel) => {
-    const parts = await readParts(store.current, rel);
+    const parts = await readParts(store.current, rel, false);
     const core_parts = new Map([...parts].filter(([k]) => k.endsWith(".parquet")));
     await core.current.openRelease(rel.manifest, core_parts);
     given.current = new Set();
@@ -226,7 +229,7 @@ export default function App() {
   }, []);
 
   // --- the pools the accounts form: asked of the core whenever the accounts change ------------------------------
-  const acctKey = JSON.stringify([book.country, book.accounts, book.buying_power, book.collateral, book.margin]);
+  const acctKey = JSON.stringify([book.country, book.accounts, book.buying_power, book.collateral, book.margin, book.convert_fee]);
   useEffect(() => {
     if (!release || coreState.status !== "ready" || !book.accounts.length) { setPools(null); setPoolsError(null); return; }
     const backs = fitCollateral(book);
@@ -282,9 +285,9 @@ export default function App() {
       const got = await core.current.call("build", { book, builder });
       if (latest.current !== from) return setNotice(t("auto.changed"));
       if (!got.feasible) return setNotice(t("auto.none"));
-      const next = { ...book, holdings: got.holdings }, of = JSON.stringify(next);
+      const next = { ...convertBook(book, got.convert), holdings: got.holdings }, of = JSON.stringify(next);
       setBook(next);
-      setBuilt({ n: new Set(got.holdings.map((h) => h.run)).size, before: book.holdings, of });
+      setBuilt({ n: new Set(got.holdings.map((h) => h.run)).size, before: book, of });
       await bring(release, got.holdings.map((h) => h.run), (p) => work.step("figures", p.done, p.total * 2));
       work.check();
       setResult({ of, considered: got.considered, value: await core.current.call("evaluate", { book: next }) });
@@ -464,27 +467,6 @@ function Data({ t, release, data, check, busy, sync, selfCheck, offline, onOpenF
   );
 }
 
-// The list of strategies, scrolled in its own box: as tall as what the window has left under what stands above it, or,
-// where that is too little, as tall as lets the list, its heading and the page's last line fill the window together.
-function Fitted({ children, ...rest }) {
-  const box = useRef(null);
-  useLayoutEffect(() => {
-    const fit = () => {
-      const el = box.current, app = el?.closest(".app");
-      if (!app) return;
-      const at = el.getBoundingClientRect(), head = at.top - document.getElementById("strategies").getBoundingClientRect().top;
-      const under = app.getBoundingClientRect().bottom - at.bottom, left = innerHeight - (at.top + scrollY) - under;
-      el.style.maxHeight = `${Math.max(180, Math.floor(left >= 260 ? left : innerHeight - head - under - 8))}px`;
-    };
-    fit();
-    const seen = new ResizeObserver(fit);                    // what stands above it grew or shrank
-    seen.observe(document.body);
-    addEventListener("resize", fit);
-    return () => { seen.disconnect(); removeEventListener("resize", fit); };
-  }, []);
-  return <div ref={box} className="fitted" tabIndex={0} {...rest}>{children}</div>;
-}
-
 // an account's name, taken when the person leaves the box: half a name typed may be another account's
 function AccountName({ name, rename, ...rest }) {
   const [typed, setTyped] = useState(null);
@@ -497,13 +479,15 @@ function AccountName({ name, rename, ...rest }) {
 function Book({ t, f, core, book, setBook, pools, poolsError, catalogue, names, ccy, release, setNotice, country, build, busy, built, showResults, said, begin, fetchDays }) {
   const [types, setTypes] = useState([]);
   const [aim, setAim] = useState("withdrawal");
-  const [search, setSearch] = useState(""), [sleeve, setSleeve] = useState("");
   const file = useRef(null);
   useEffect(() => {
     if (release) core.current.call("account_types", { country: book.country }).then(setTypes).catch(() => setTypes([]));
   }, [book.country, release, core]);
 
-  const acct = (i, patch) => setBook({ ...book, accounts: book.accounts.map((a, k) => (k === i ? { ...a, ...patch } : a)) });
+  // what was to be converted was worked out for the account as it was: a change to its type or its money takes it away
+  const acct = (i, patch) => setBook({ ...book, accounts: book.accounts.map((a, k) => (k === i ? { ...a, convert: 0, ...patch } : a)) });
+  const convertible = pools?.may_convert ?? {};
+  const converting = book.accounts.filter((a) => a.convert > 0);
   const addAcct = () => setBook({ ...book, accounts: [...book.accounts, { name: `${types[0]?.type ?? ""} ${book.accounts.length + 1}`.trim(), type: types[0]?.type ?? "", balance: 100000, usd: 0, fx_fee: 0 }] });
   const dropAcct = (i) => {
     const gone = book.accounts[i].name;
@@ -513,12 +497,6 @@ function Book({ t, f, core, book, setBook, pools, poolsError, catalogue, names, 
   const totals = pools ? poolTotals(book, pools) : {};
   // the borrowing settings are shown only where an account type may borrow: none of the United States' may
   const mayBorrow = types.some((x) => x.may_lever);
-  // one row a strategy, with its backtest in each currency the accounts hold
-  const all = useMemo(() => strategies(catalogue), [catalogue]);
-  const shown = useMemo(() => all.filter((s) => !search || s.name.toLowerCase().includes(search.toLowerCase()))
-    .map((s) => ({ ...s, runs: s.runs.filter((r) => (!sleeve || r.sleeve === sleeve) && (!pools || pools.pools.some((p) => p.sleeve === r.sleeve))) }))
-    .filter((s) => s.runs.length), [all, search, sleeve, pools]);
-  const add = (r, p) => setBook(setHolding(book, r.run_id, p.sleeve, p.lever, fromPool(0.1, p.sleeve, p.lever, pools)));
 
   const save = async () => {
     setNotice(null);
@@ -554,7 +532,7 @@ function Book({ t, f, core, book, setBook, pools, poolsError, catalogue, names, 
       <p className="mute">{t(`book.accounts.intro.${book.country}`)}</p>
       <table data-testid="accounts">
         <thead><tr><th data-tip={t("tip.acct.name")}>{t("acct.name")}</th><th data-tip={t("tip.acct.type")}>{t("acct.type")}</th><th data-tip={t("tip.acct.balance")}>{t("acct.balance", { ccy })}</th>
-          {book.country === "CA" && <th data-tip={t("tip.acct.usd")}>{t("acct.usd", { ccy })}</th>}{mayBorrow && <th data-tip={t("tip.acct.collateral")}>{t("acct.collateral")}</th>}<th /></tr></thead>
+          {book.country === "CA" && <th data-tip={t("tip.acct.usd")}>{t("acct.usd", { ccy })}</th>}{book.country === "CA" && <th data-tip={t("tip.acct.may")}>{t("acct.may")}</th>}{book.country === "CA" && <th data-tip={t("tip.acct.convert")}>{t("acct.convert", { ccy })}</th>}{mayBorrow && <th data-tip={t("tip.acct.collateral")}>{t("acct.collateral")}</th>}<th /></tr></thead>
         <tbody>
           {book.accounts.map((a, i) => (
             <tr key={i}>
@@ -563,6 +541,9 @@ function Book({ t, f, core, book, setBook, pools, poolsError, catalogue, names, 
                 {types.map((x) => <option key={x.type} value={x.type} title={x.note}>{t(`type.${x.type}`)}</option>)}</select></td>
               <td><input type="number" min="0" value={a.balance} onChange={(e) => acct(i, { balance: Number(e.target.value) })} data-testid={`acct-balance-${i}`} /></td>
               {book.country === "CA" && <td><input type="number" min="0" value={a.usd ?? 0} onChange={(e) => acct(i, { usd: Number(e.target.value) })} data-testid={`acct-usd-${i}`} /></td>}
+              {book.country === "CA" && <td>{MAY_CONVERT.includes(a.type) && <input type="checkbox" checked={a.may_convert !== false} onChange={(e) => acct(i, { may_convert: e.target.checked })} data-testid={`acct-may-${i}`} />}</td>}
+              {book.country === "CA" && <td>{convertible[a.name] > 0 && <input type="number" min="0" max={convertible[a.name]} value={a.convert ?? 0}
+                onChange={(e) => acct(i, { convert: Math.min(Math.max(0, Number(e.target.value)), convertible[a.name]) })} data-testid={`acct-convert-${i}`} />}</td>}
               {mayBorrow && <td><input type="checkbox" checked={book.collateral.includes(a.name)} onChange={(e) => collateral(a.name, e.target.checked)} data-testid={`acct-collateral-${i}`} /></td>}
               <td><button data-tip={t("tip.acct.remove")} onClick={() => dropAcct(i)}>{t("acct.remove")}</button></td>
             </tr>
@@ -576,6 +557,7 @@ function Book({ t, f, core, book, setBook, pools, poolsError, catalogue, names, 
         {mayBorrow && <label data-tip={t("tip.book.margin")}>{t("book.margin")}
           <select value={book.margin} onChange={(e) => setBook({ ...book, margin: e.target.value })} data-testid="book-margin">
             <option value="off">{t("margin.off")}</option><option value="on">{t("margin.on")}</option></select></label>}
+        {book.country === "CA" && <label data-tip={t("tip.book.convertFee")}>{t("book.convertFee")}<input type="number" min="0" max="10" step="0.1" value={Math.round((book.convert_fee ?? 0) * 10000) / 100} onChange={(e) => setBook({ ...book, convert_fee: Math.min(Math.max(0, Number(e.target.value)), 10) / 100 })} data-testid="book-convert-fee" /></label>}
         <label data-tip={t("tip.book.rebalance")}>{t("book.rebalance")}
           <select value={book.rebalance} onChange={(e) => setBook({ ...book, rebalance: e.target.value })}>
             {["M", "Q", "Y", "none"].map((r) => <option key={r} value={r}>{t(`rebalance.${r}`)}</option>)}</select></label>
@@ -595,6 +577,8 @@ function Book({ t, f, core, book, setBook, pools, poolsError, catalogue, names, 
             {pools.pools.map((p) => <li key={poolKey(p)} data-tip={t("tip.pool.row")}>{t("pool.row", { label: p.label, amount: f.money(p.amount), ccy, share: f.pct(p.share, 1) })}</li>)}
           </ul>
 
+          {converting.length > 0 && <p className="notice" data-testid="convert-todo">{t("book.convertTodo", { list: converting.map((a) => t("book.convertOne", { amount: f.money(a.convert), ccy, name: a.name })).join(", ") })}</p>}
+
           {OPTIMIZER && (
             <div data-testid="auto">
               <h3 data-tip={t("tip.auto")}>{t("auto.title")}</h3>
@@ -607,7 +591,7 @@ function Book({ t, f, core, book, setBook, pools, poolsError, catalogue, names, 
               </div>
               {built && <p className="notice" data-testid="auto-built">{t("auto.built", { n: built.n })}{" "}
                 <button data-tip={t("tip.auto.results")} onClick={showResults} data-testid="auto-results">{t("auto.results")}</button>{" "}
-                {built.before.length > 0 && <button data-tip={t("tip.auto.undo")} onClick={() => setBook({ ...book, holdings: built.before })} data-testid="auto-undo">{t("auto.undo")}</button>}</p>}
+                {built.before.holdings.length > 0 && <button data-tip={t("tip.auto.undo")} onClick={() => setBook(built.before)} data-testid="auto-undo">{t("auto.undo")}</button>}</p>}
             </div>
           )}
 
@@ -642,33 +626,7 @@ function Book({ t, f, core, book, setBook, pools, poolsError, catalogue, names, 
           {OPTIMIZER && new Set(book.holdings.map((h) => h.run)).size > 1
             && <Optimize t={t} f={f} core={core} book={book} setBook={setBook} names={names} pools={pools} said={said} busy={busy} begin={begin} fetchDays={fetchDays} />}
 
-          <h3 id="strategies" data-tip={t("tip.catalogue")}>{t("book.catalogue")}</h3>
-          <p className="mute">{t("cat.gradeNote")}</p>
-          <div className="row">
-            <input placeholder={t("cat.search")} value={search} onChange={(e) => setSearch(e.target.value)} data-testid="cat-search" data-tip={t("tip.cat.search")} />
-            <label data-tip={t("tip.cat.sleeve")}>{t("cat.sleeve")}
-              <select value={sleeve} onChange={(e) => setSleeve(e.target.value)}>
-                <option value="">{t("cat.all")}</option>{[...new Set(pools.pools.map((p) => p.sleeve))].map((s) => <option key={s}>{s}</option>)}</select></label>
-          </div>
-          {!shown.length ? <p className="mute">{t("cat.none")}</p> : (
-            <Fitted data-testid="catalogue-box"><table data-testid="catalogue">
-              <thead><tr><th data-tip={t("tip.hold.strategy")}>{t("cat.name")}</th><th data-tip={t("tip.cat.sleeve")}>{t("cat.sleeve")}</th><th data-tip={t("tip.cat.grade")}>{t("cat.grade")}</th><th className="n" data-tip={t("tip.cat.cagr")}>{t("cat.cagr")}</th><th /></tr></thead>
-              <tbody>
-                {shown.slice(0, 200).map((s) => (
-                  <tr key={s.id}>
-                    <td>{s.name}</td><td>{s.runs.map((r) => <div key={r.run_id}>{r.sleeve}</div>)}</td>
-                    <td>{s.runs.map((r) => <div key={r.run_id}>{r.evidence ?? r.grade ?? "–"}</div>)}</td>
-                    <td className="n">{s.runs.map((r) => <div key={r.run_id}>{f.pct(r.cagr)}</div>)}</td>
-                    <td>{s.runs.flatMap((r) => pools.pools.filter((p) => p.sleeve === r.sleeve && (!r.shorts || p.may_short)).map((p) => {
-                      const has = book.holdings.some((h) => h.run === r.run_id && poolKey(h) === poolKey(p));
-                      return <Btn tip={t("tip.cat.add")} key={`${r.run_id}-${poolKey(p)}`} disabled={has} onClick={() => add(r, p)} data-testid={`add-${r.run_id}-${p.sleeve}-${p.lever ? 1 : 0}`}>
-                        {has ? t("cat.added") : `${t("cat.add")}: ${p.label}`}</Btn>;
-                    }))}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table></Fitted>
-          )}
+          <Strategies t={t} f={f} core={core} book={book} setBook={setBook} pools={pools} catalogue={catalogue} release={release} setNotice={setNotice} />
         </>
       )}
     </section>
@@ -954,11 +912,12 @@ function Optimize({ t, f, core, book, setBook, names, pools, said, busy, begin, 
             <Tile tip={t("tip.res.cagr")} label={t("res.cagr")} value={f.pct(found.evaluation.cagr)} />
             <Tile tip={t("tip.res.drawdown")} label={t("res.drawdown")} value={f.pct(found.evaluation.max_drawdown)} />
           </div>
+          {Object.keys(found.convert).length > 0 && <p className="notice" data-testid="opt-convert">{t("book.convertTodo", { list: Object.entries(found.convert).map(([name, x]) => t("book.convertOne", { amount: f.money(x), ccy: pools.currency, name })).join(", ") })}</p>}
           <table><thead><tr><th data-tip={t("tip.hold.strategy")}>{t("hold.strategy")}</th><th data-tip={t("tip.hold.pool")}>{t("hold.pool")}</th><th className="n" data-tip={t("tip.hold.weight")}>{t("hold.weight")}</th></tr></thead>
             <tbody>{found.holdings.map((h, i) => (
-              <tr key={i}><td>{names.get(h.run)?.name ?? h.run}</td><td>{pools?.pools.find((p) => poolKey(p) === poolKey(h))?.label}</td>
-                <td className="n">{f.pct(toPool(h, pools), 1)}</td></tr>))}</tbody></table>
-          <button data-tip={t("tip.opt.use")} onClick={() => setBook({ ...book, holdings: found.holdings })} data-testid="opt-use">{t("opt.use")}</button>
+              <tr key={i}><td>{names.get(h.run)?.name ?? h.run}</td><td>{found.pools.find((p) => poolKey(p) === poolKey(h))?.label}</td>
+                <td className="n">{f.pct(toPool(h, found), 1)}</td></tr>))}</tbody></table>
+          <button data-tip={t("tip.opt.use")} onClick={() => setBook({ ...convertBook(book, found.convert), holdings: found.holdings })} data-testid="opt-use">{t("opt.use")}</button>
         </div>
       )}
     </div>

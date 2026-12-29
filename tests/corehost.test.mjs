@@ -90,7 +90,10 @@ test("the optimizer finds the expected weights and says how each start went", ()
   assert.ok(near(got.evaluation.withdrawal, want.withdrawal, 1e-6), `${got.evaluation.withdrawal} for ${want.withdrawal}`);
   assert.deepEqual(got.holdings.map((h) => [h.run, h.lever]), want.holdings.map((h) => [h.run, h.lever]));
   got.holdings.forEach((h, i) => assert.ok(Math.abs(h.weight - want.holdings[i].weight) < 1e-6, `run ${h.run}: ${h.weight} for ${want.holdings[i].weight}`));
-  assert.equal(said.filter((x) => typeof x === "string").length, 2);
+  assert.deepEqual(got.convert, want.convert);
+  // a start each, what is converted, and the fit once that is settled
+  assert.equal(said.filter((x) => typeof x === "string").length, 4);
+  assert.match(said.filter((x) => typeof x === "string")[2], /converted to USD/);
   assert.deepEqual(said.filter((x) => typeof x !== "string"), [0, 1, 2].map((done) => ({ step: "weights", done, total: 2 })));
   assert.match(said.find((x) => typeof x === "string"), /start 1\/2: withdrawal/);
   assert.ok(got.evaluation.withdrawal > EXPECTED.book.withdrawal);

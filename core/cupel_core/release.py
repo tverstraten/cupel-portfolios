@@ -66,8 +66,8 @@ class Release:
                 raise CoreError(f"the release has no part {need!r}")
         read = lambda part: _table(check_part(manifest, part, get_part(part)))  # noqa: E731
         t = read("runs.parquet")
-        if lazy:                  # the long texts, which nothing here reads
-            t = t.select([c for c in t.column_names if c not in ("rules", "source")])
+        if lazy:                  # the long texts: read again when one is asked for (rule)
+            t = t.select([c for c in t.column_names if c != "rules"])
         rows = t.to_pylist()
         self.runs = {int(r["run_id"]): r for r in rows}
         self._curves, self._later = {}, []
@@ -177,6 +177,34 @@ class Release:
                 self._curves[run_id] = (_days(t.column("day")),) + tuple(
                     np.asarray(t.column(c).to_numpy(zero_copy_only=False), dtype=float) for c in ("equity", "margin"))
                 return
+
+    def rule(self, run_id):
+        """The rule a run was made by, as cupel ran it."""
+        import pyarrow.compute as pc
+        import pyarrow.parquet as pq
+        data = check_part(self.manifest, "runs.parquet", self._get_part("runs.parquet"))
+        t = pq.read_table(io.BytesIO(data), columns=["run_id", "rules"])
+        got = t.filter(pc.equal(t.column("run_id"), int(run_id))).column("rules").to_pylist()
+        if not got:
+            raise CoreError(f"run {run_id} is not in this release (as of {self.as_of})")
+        return got[0] or ""
+
+    def mechanisms(self):
+        """How each strategy works, as cupel sorts them: {list: [{name, kind, parent, title, description}] in cupel's
+        order, of: [[strategy, currency, view, the mechanism's place in the list]]}. Both empty in data without them."""
+        names = {p["part"] for p in self.manifest["parts"]}
+        parts = ("mechanism/mechanisms.parquet", "mechanism/strategy_mechanisms.parquet")
+        if not names.issuperset(parts):
+            return {"list": [], "of": []}
+        try:
+            words, rows = (_table(check_part(self.manifest, p, self._get_part(p))) for p in parts)
+        except FileNotFoundError:
+            return {"list": [], "of": []}
+        words = sorted(words.to_pylist(), key=lambda m: m["ord"])
+        at = {m["name"]: i for i, m in enumerate(words)}
+        cols = [rows.column(c).to_pylist() for c in ("strategy_id", "sleeve", "view", "mechanism")]
+        return {"list": [{k: m[k] for k in ("name", "kind", "parent", "title", "description")} for m in words],
+                "of": [[s, sleeve, view, at[m]] for s, sleeve, view, m in zip(*cols) if m in at]}
 
     def catalogue(self):
         """The runs as rows a screen can list: every field of runs.parquet that is a plain value."""

@@ -14,6 +14,18 @@ MC_YEARS_DEFAULT, MC_RUIN_DEFAULT, MC_INFLATION_DEFAULT = 30, 0.05, 0.02
 
 
 @dataclasses.dataclass
+class Flex:
+    """Canadian dollars that may be converted to US dollars, how much being part of what a fit finds (convert.py).
+    Every amount is a share of the capital before any is converted."""
+    cad: tuple                # the pool it leaves and the pool it joins, as in Settings.pool_keys
+    usd: tuple
+    cad_share: float          # what each holds before
+    usd_share: float
+    most: float               # the most that may be converted
+    fee: float = 0.0          # the share of it the conversion costs
+
+
+@dataclasses.dataclass
 class Settings:
     # how often each pool is put back to its weights: 'M', 'Q', 'Y' or 'none'
     rebalance: str = "M"
@@ -38,3 +50,5 @@ class Settings:
     # the capital (the accounts' total), in `ccy`
     book_cad: float = None
     ccy: str = "CAD"
+    # set: the two pools it names have no fixed share; each holds what its weights sum to
+    flex: Flex = None

@@ -180,10 +180,18 @@ test("a strategy's days are fetched when it is held, once, and are here with no 
 
 test("the parts the app does not read are never fetched", async () => {
   const store = memoryStore(), f = fixture();
-  f.manifest.parts.push({ part: "edge/pairs.parquet", sha256: "0".repeat(64), bytes: 3 }, { part: "mechanism/x.parquet", sha256: "0".repeat(64), bytes: 3 });
+  f.manifest.parts.push({ part: "edge/pairs.parquet", sha256: "0".repeat(64), bytes: 3 }, { part: "mechanism/strategy_readings.parquet", sha256: "0".repeat(64), bytes: 3 });
   const api = fakeApi(f);
   await update(store, api);
-  assert.ok(!api.asked.some((a) => /edge|mechanism/.test(a)));
+  assert.ok(!api.asked.some((a) => /edge|readings/.test(a)));
+  // how each strategy works is; an app that kept a release without it opens, and the next fetch brings it
+  assert.equal(api.asked.filter((a) => /mechanism/.test(a)).length, 2);
+  const rel = await inHand(store);
+  await store.remove("releases/1/mechanism/strategy_mechanisms.parquet");
+  await assert.rejects(readParts(store, rel), /not on this machine/);
+  assert.ok(!(await readParts(store, rel, false)).has("mechanism/strategy_mechanisms.parquet"));
+  await update(store, api);
+  assert.ok((await readParts(store, rel)).has("mechanism/strategy_mechanisms.parquet"));
 });
 
 test("what a portfolio is built from is fetched the first time one is built, once, and is here with no network", async () => {

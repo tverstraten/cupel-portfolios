@@ -636,7 +636,7 @@
      "worst_year_return": -0.3168323536605896,
      "years": 15.989048596851472
     },
-    "fills": null,
+    "fills": 640,
     "grade": "B",
     "moves_with": 1,
     "name": "Canadian momentum rotation",
@@ -676,7 +676,7 @@
      "worst_year_return": -0.1741499698045409,
      "years": 15.989048596851472
     },
-    "fills": null,
+    "fills": 0,
     "grade": "B",
     "moves_with": 1,
     "name": "Canadian index fund, held",
@@ -716,7 +716,7 @@
      "worst_year_return": -0.01959570260461785,
      "years": 15.874058863791923
     },
-    "fills": null,
+    "fills": 160,
     "grade": "B",
     "moves_with": 1,
     "name": "Canadian bonds and gold, risk parity",
@@ -756,7 +756,7 @@
      "worst_year_return": -0.22849304847005425,
      "years": 15.989048596851472
     },
-    "fills": null,
+    "fills": 0,
     "grade": "B",
     "moves_with": 1,
     "name": "US index fund, held",
@@ -796,7 +796,7 @@
      "worst_year_return": -0.21862488004163017,
      "years": 15.989048596851472
     },
-    "fills": null,
+    "fills": 480,
     "grade": "B",
     "moves_with": 1,
     "name": "US trend following",
@@ -836,7 +836,7 @@
      "worst_year_return": -0.11425807353040252,
      "years": 15.989048596851472
     },
-    "fills": null,
+    "fills": 960,
     "grade": "B",
     "moves_with": 1,
     "name": "Canadian long/short value",
@@ -894,73 +894,70 @@
     "candidates": 13,
     "overfitting": 0.48787878787878786
    },
+   "convert": {
+    "RRSP": 158900.0
+   },
    "feasible": true,
    "holdings": [
     {
-     "lever": false,
-     "run": 103,
-     "sleeve": "CAD",
-     "weight": 0.21467625552979205
-    },
-    {
-     "lever": false,
-     "run": 101,
-     "sleeve": "CAD",
-     "weight": 0.06109401925656754
-    },
-    {
      "lever": true,
      "run": 101,
      "sleeve": "CAD",
-     "weight": 0.058555965551971026
+     "weight": 0.0696320896295004
     },
     {
      "lever": false,
      "run": 107,
      "sleeve": "CAD",
-     "weight": 0.029131346196038185
+     "weight": 0.07324028927951888
     },
     {
      "lever": true,
      "run": 107,
      "sleeve": "CAD",
-     "weight": 0.07663536449738757
+     "weight": 0.08519749875679507
     },
     {
      "lever": false,
      "run": 102,
      "sleeve": "CAD",
-     "weight": 0.17159819098363147
+     "weight": 0.12080292560271065
     },
     {
      "lever": true,
      "run": 102,
      "sleeve": "CAD",
-     "weight": 0.031354950337296926
+     "weight": 0.030820500498181736
     },
     {
      "lever": false,
      "run": 106,
      "sleeve": "CAD",
-     "weight": 0.1269484638960397
+     "weight": 0.1354395437384601
     },
     {
      "lever": true,
      "run": 106,
      "sleeve": "CAD",
-     "weight": 0.09846823160592467
+     "weight": 0.09263033392735445
     },
     {
      "lever": false,
      "run": 201,
      "sleeve": "USD",
-     "weight": 0.06458360008022548
+     "weight": 0.2256950319312048
+    },
+    {
+     "lever": false,
+     "run": 205,
+     "sleeve": "USD",
+     "weight": 0.07882129729953208
     },
     {
      "lever": false,
      "run": 206,
      "sleeve": "USD",
-     "weight": 0.19403708957494703
+     "weight": 0.2280698776658147
     }
    ]
   },
@@ -970,6 +967,7 @@
     "candidates": 12,
     "overfitting": 0.6049728049728049
    },
+   "convert": {},
    "feasible": true,
    "holdings": [
     {
@@ -1007,45 +1005,51 @@
  },
  "optimize": {
   "cagr_dd": {
-   "cagr": 0.19891473630862255,
+   "cagr": 0.1995081093032658,
+   "convert": {
+    "RRSP": 250000.0
+   },
    "feasible": true,
    "holdings": [
     {
      "lever": true,
      "run": 101,
      "sleeve": "CAD",
-     "weight": 0.10510341371652546
+     "weight": 0.10510304115299238
     },
     {
      "lever": false,
      "run": 102,
      "sleeve": "CAD",
-     "weight": 0.603448275862065
+     "weight": 0.1724137931034465
     },
     {
      "lever": true,
      "run": 102,
      "sleeve": "CAD",
-     "weight": 0.16966665304915263
+     "weight": 0.16966697054165525
     },
     {
      "lever": false,
      "run": 201,
      "sleeve": "USD",
-     "weight": 0.2586206896551711
+     "weight": 0.6896551724137931
     }
    ],
-   "withdrawal": 0.09334179806090448
+   "withdrawal": 0.09651723081027556
   },
   "equal": {
-   "cagr": 0.13401278231646607,
+   "cagr": 0.12937254792688457,
+   "convert": {
+    "RRSP": 100000.0
+   },
    "feasible": true,
    "holdings": [
     {
      "lever": false,
      "run": 101,
      "sleeve": "CAD",
-     "weight": 0.20114942528735633
+     "weight": 0.14367816091954022
     },
     {
      "lever": true,
@@ -1057,7 +1061,7 @@
      "lever": false,
      "run": 102,
      "sleeve": "CAD",
-     "weight": 0.20114942528735633
+     "weight": 0.14367816091954022
     },
     {
      "lever": true,
@@ -1069,7 +1073,7 @@
      "lever": false,
      "run": 103,
      "sleeve": "CAD",
-     "weight": 0.20114942528735633
+     "weight": 0.14367816091954022
     },
     {
      "lever": true,
@@ -1087,120 +1091,127 @@
      "lever": false,
      "run": 201,
      "sleeve": "USD",
-     "weight": 0.08620689655172414
+     "weight": 0.14367816091954022
     },
     {
      "lever": false,
      "run": 202,
      "sleeve": "USD",
-     "weight": 0.08620689655172414
+     "weight": 0.14367816091954022
     },
     {
      "lever": false,
      "run": 203,
      "sleeve": "USD",
-     "weight": 0.08620689655172414
+     "weight": 0.14367816091954022
     }
    ],
-   "withdrawal": 0.08490668236459677
+   "withdrawal": 0.08110757657011516
   },
   "sortino": {
-   "cagr": 0.13125080487073792,
+   "cagr": 0.13082276230332757,
+   "convert": {
+    "RRSP": 35300.0
+   },
    "feasible": true,
    "holdings": [
     {
      "lever": false,
      "run": 101,
      "sleeve": "CAD",
-     "weight": 0.15268186921781302
+     "weight": 0.13551593381265709
     },
     {
      "lever": false,
      "run": 102,
      "sleeve": "CAD",
-     "weight": 0.149042268713231
+     "weight": 0.1357771696356203
     },
     {
      "lever": true,
      "run": 102,
      "sleeve": "CAD",
-     "weight": 0.02210882785566169
+     "weight": 0.02594011566060786
     },
     {
      "lever": false,
      "run": 103,
      "sleeve": "CAD",
-     "weight": 0.30172413793103753
+     "weight": 0.2712931034482769
     },
     {
      "lever": true,
      "run": 104,
      "sleeve": "CAD",
-     "weight": 0.11582220662709658
+     "weight": 0.11199091882215115
     },
     {
      "lever": false,
      "run": 201,
      "sleeve": "USD",
-     "weight": 0.14627631900495983
+     "weight": 0.16100736153880157
     },
     {
      "lever": false,
      "run": 203,
      "sleeve": "USD",
-     "weight": 0.11234437065021911
+     "weight": 0.15847539708188815
     }
    ],
-   "withdrawal": 0.0850069181106425
+   "withdrawal": 0.08448636814552145
   },
   "withdrawal": {
-   "cagr": 0.185533846332691,
+   "cagr": 0.18553656567733157,
+   "convert": {},
    "feasible": true,
    "holdings": [
     {
      "lever": false,
      "run": 101,
      "sleeve": "CAD",
-     "weight": 0.25767251928636625
+     "weight": 0.2577142975451224
     },
     {
      "lever": true,
      "run": 101,
      "sleeve": "CAD",
-     "weight": 0.12815562072490963
+     "weight": 0.12813401401402594
     },
     {
      "lever": false,
      "run": 102,
      "sleeve": "CAD",
-     "weight": 0.34577575657570375
+     "weight": 0.34573397831694663
     },
     {
      "lever": true,
      "run": 102,
      "sleeve": "CAD",
-     "weight": 0.06731284437173686
+     "weight": 0.06735860231107964
     },
     {
      "lever": true,
      "run": 103,
      "sleeve": "CAD",
-     "weight": 0.1112486411171217
+     "weight": 0.11119681148381669
     },
     {
      "lever": false,
      "run": 201,
      "sleeve": "USD",
-     "weight": 0.2586206896551723
+     "weight": 0.25862068965517243
     }
    ],
-   "withdrawal": 0.10668626387938195
+   "withdrawal": 0.10668545238534481
   }
  },
  "pools": {
   "capital": 580000.0,
   "currency": "CAD",
   "margin_most": 220000.0,
+  "may_convert": {
+   "RRSP": 250000.0
+  },
   "pools": [
    {
     "accounts": {
@@ -1877,7 +1888,7 @@
      "worst_year_return": -0.22849304847005425,
      "years": 15.989048596851472
     },
-    "fills": null,
+    "fills": 0,
     "grade": "B",
     "moves_with": 1,
     "name": "US index fund, held",
@@ -1917,7 +1928,7 @@
      "worst_year_return": -0.21862488004163017,
      "years": 15.989048596851472
     },
-    "fills": null,
+    "fills": 480,
     "grade": "B",
     "moves_with": 1,
     "name": "US trend following",
@@ -1957,7 +1968,7 @@
      "worst_year_return": -0.08942911901175532,
      "years": 15.759069130732374
     },
-    "fills": null,
+    "fills": 128,
     "grade": "B",
     "moves_with": 1,
     "name": "US low volatility",

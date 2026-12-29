@@ -204,13 +204,13 @@ def test_the_optimizer_gives_the_expected_weights():
         said = []
         got = s.optimize(book(), builder, runs, starts=2, max_dd=0.35, say=lambda *a, **k: said.append(a[0]))
         want = exp["optimize"][builder]
-        have = {"feasible": got["feasible"], "holdings": got["holdings"],
+        have = {"feasible": got["feasible"], "holdings": got["holdings"], "convert": got["convert"],
                 "withdrawal": got["evaluation"]["withdrawal"], "cagr": got["evaluation"]["cagr"]}
         # weights come out of an iterative fit: the two runtimes' arithmetic libraries may round a step apart
         d = [x for x in differences(have, want) if x[3] is None or abs(x[3]) > 1e-6]
         assert not d, f"{builder}: {d[:3]}"
         assert got["feasible"] and got["evaluation"]["breaks"] == [], (builder, got["evaluation"]["breaks"])
-        assert builder == "equal" or len(said) == 2                        # its progress, a line a start
+        assert builder == "equal" or sum("/2:" in x for x in said) == 2     # its progress, a line a start
     best = exp["optimize"]
     assert best["withdrawal"]["withdrawal"] >= max(best[b]["withdrawal"] for b in best) - 1e-9
     assert best["withdrawal"]["withdrawal"] > exp["book"]["withdrawal"]
@@ -404,7 +404,7 @@ def test_a_portfolio_is_built_for_the_accounts_within_every_limit():
         got = s.build(b, builder)
         assert got["feasible"]
         # another runtime's last digits may end the fit at a slightly different mix: what it is worth is the same
-        a, e = (s.evaluate(dict(b, holdings=h), detail=False) for h in (got["holdings"], want["build"][key]["holdings"]))
+        a, e = (s.evaluate(after(b, x), detail=False) for x in (got, want["build"][key]))
         k = "withdrawal" if builder == "withdrawal" else "cagr"
         assert abs(a[k] - e[k]) < 5e-4, (a[k], e[k])
         assert not a["breaks"], a["breaks"]
@@ -416,7 +416,7 @@ def test_a_portfolio_is_built_for_the_accounts_within_every_limit():
         assert max(by.values()) <= 0.2 * held + 1e-6, by                       # a strategy and its variations together
         if builder == "cagr_dd":
             assert a["max_drawdown"] <= 0.25 + 1e-6
-    assert any(h["run"] == 101 for h in want["build"]["book"]["holdings"])
+    assert want["build"]["book"]["convert"] and not want["build"]["us_book"]["convert"]
     raises(lambda: s.build(b, "sortino"), "withdrawal or cagr_dd")
 
 
@@ -500,6 +500,100 @@ def test_the_results_say_what_could_be_traded_and_what_each_strategy_adds():
     assert abs(e["invested"] - sum(h["weight"] for h in b["holdings"]) * e["curve"]["equity"][0]) < 1e-6
     f = e["figures"]
     assert (f["cagr"], f["max_dd"], f["under_days"]) == (e["cagr"], e["max_drawdown"], e["under_water_days"])
+
+
+def all_cad(**more):
+    return dict({"country": "CA", "margin": "off", "buying_power": 0, "collateral": [], "rebalance": "M", "years": 30, "ruin": 0.05,
+                 "inflation": 0.02, "accounts": [{"name": "TFSA", "type": "TFSA", "balance": 100000},
+                                                 {"name": "RRSP", "type": "RRSP", "balance": 400000}]}, **more)
+
+
+def after(b, got):
+    return dict(b, holdings=got["holdings"], accounts=[dict(a, convert=got["convert"].get(a["name"], 0)) for a in b["accounts"]])
+
+
+def test_dollars_are_converted_where_that_is_better():
+    s, _, _ = load()
+    b = all_cad()
+    never = dict(b, accounts=[dict(a, may_convert=False) for a in b["accounts"]])
+    for builder, k in (("withdrawal", "withdrawal_amount"), ("cagr_dd", "final")):
+        free, held = s.build(b, builder), s.build(never, builder)
+        assert free["feasible"] and free["convert"] and not held["convert"]
+        a, e = s.evaluate(after(b, free), detail=False), s.evaluate(dict(never, holdings=held["holdings"]), detail=False)
+        assert not a["breaks"] and a[k] > e[k] * 1.01, (builder, a[k], e[k])
+        assert any(h["sleeve"] == "USD" for h in free["holdings"])
+    # the RRSP first: it has no US tax on dividends
+    assert set(free["convert"]) == {"RRSP"} or free["convert"]["RRSP"] == 400000
+
+
+def test_what_converting_costs_is_paid_and_lessens_it():
+    s, _, _ = load()
+    b = all_cad()
+    free, dear = s.build(b, "withdrawal"), s.build(dict(b, convert_fee=0.6), "withdrawal")
+    assert sum(dear["convert"].values()) < sum(free["convert"].values())
+    one = dict(b, convert_fee=0.02, accounts=[dict(b["accounts"][1], convert=100000, usd=50000)])
+    p = s.pools(one)
+    assert abs(p["capital"] - 398000) < 1e-6 and abs(next(x["amount"] for x in p["pools"] if x["sleeve"] == "USD") - 148000) < 1e-6
+    raises(lambda: s.pools(dict(one, accounts=[dict(one["accounts"][0], convert=360000)])), "what is converted")
+
+
+def test_which_accounts_may_convert():
+    s, _, _ = load()
+    b = book()                                        # its TFSA backs the borrowing; its margin account is never converted
+    assert s.pools(b)["may_convert"] == {"RRSP": 250000.0}
+    assert set(s.pools(dict(b, margin="off"))["may_convert"]) == {"RRSP", "TFSA"}
+    assert s.pools(all_cad(accounts=[{"name": "RRSP", "type": "RRSP", "balance": 1000, "may_convert": False}]))["may_convert"] == {}
+
+
+def test_the_amounts_for_strategies_held_convert_too():
+    s, _, _ = load()
+    b = all_cad()
+    got = s.optimize(b, "withdrawal", [101, 103, 205, 206], starts=2)
+    assert got["feasible"] and sum(got["convert"].values()) > 0
+    assert abs(got["evaluation"]["withdrawal"] - s.evaluate(after(b, got), detail=False)["withdrawal"]) < 1e-12
+    assert {p["sleeve"] for p in got["pools"]} >= {h["sleeve"] for h in got["holdings"]}
+    # the same amount in each, in either currency; and all of it converted when every strategy is a US one
+    equal = s.optimize(b, "equal", [101, 205, 206, 201])
+    assert sum(equal["convert"].values()) == 375000 and all(abs(h["weight"] - 0.25) < 1e-9 for h in equal["holdings"])
+    assert sum(s.optimize(b, "equal", [205, 206])["convert"].values()) == 500000
+    assert s.optimize(b, "equal", [101, 102])["convert"] == {}
+
+
+def test_the_fits_gradients_when_the_split_is_open():
+    import numpy as np
+    from cupel_core import book as B
+    from cupel_core.api import settings_of
+    from cupel_core.convert import Convert
+    from cupel_core.evaluate import book_arrays
+    s, _, _ = load()
+    st, _ = Convert(dict(book(), convert_fee=0.01), lambda b: settings_of(b, s.rel.rates)).open()
+    cols = [{"run": r, "sleeve": k[0], "lever": k[1], "weight": 0.0} for r in (101, 102, 201, 207) for k in st.pool_keys if (r < 200) == (k[0] == "CAD")]
+    days, units, pools, mfac = book_arrays(st, s.rel, cols)
+    fit, paths = B.Rebalanced(st, units, days, pools, mfac), B.Paths(st, len(B.month_ends(days)) - 1)
+    w, h = np.random.default_rng(1).dirichlet(np.ones(len(cols))), 1e-6
+    for f in (lambda w: fit.withdrawal(w, paths)[:2], fit.sortino, lambda w: fit.growth_and_drawdown(w)[:2],
+              lambda w: fit.growth_and_drawdown(w)[2:], fit.margin_room):
+        near = np.array([(f(w + h * e)[0] - f(w - h * e)[0]) / (2 * h) for e in np.eye(len(w))])
+        assert np.abs(near - f(w)[1]).max() < 1e-6
+
+
+def test_room_for_a_us_strategy():
+    s, _, _ = load()
+    b = all_cad(holdings=[{"run": 101, "sleeve": "CAD", "lever": False, "weight": 0.5}])
+    got = s.open_usd(b)
+    assert got["accounts"] == {"RRSP": 50000.0} and abs(got["holdings"][0]["weight"] - 0.45) < 1e-12
+    raises(lambda: s.open_usd(dict(b, accounts=[{"name": "M", "type": "MARGIN", "balance": 1000}])), "may convert")
+
+
+def test_how_each_strategy_works_and_its_rule():
+    s, _, _ = load()
+    m = s.mechanisms()
+    assert [x["name"] for x in m["list"]] == ["market_risk", "momentum", "time_series_momentum"]
+    assert [202, "USD", "built", 2] in m["of"] and [101, "CAD", "built", 0] in m["of"]
+    assert s.rule(101) == "# synthetic"
+    raises(lambda: s.rule(9), "not in this release")
+    s.rel.manifest = dict(s.rel.manifest, parts=[p for p in s.rel.manifest["parts"] if not p["part"].startswith("mechanism/")])
+    assert s.mechanisms() == {"list": [], "of": []}
 
 
 def test_the_probability_of_overfitting():

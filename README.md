@@ -13,9 +13,9 @@ Built on [Tauri 2](https://tauri.app) + React, with the calculations running in 
    - **Windows:** choose **More info**, then **Run anyway**.
    - **Mac:** try to open it once, then go to System Settings, **Privacy & Security**, and choose **Open Anyway**.
 3. **Sign in.** Press **Sign in**. Your browser opens on Cupel's site: sign in or create a free account there, check that the page shows the same code as the app, and press **Sign the app in**. The app then downloads the list of strategies.
-4. **Add your accounts.** On **Portfolio**, press **Add an account** for each one, then choose its type (an IRA or 401(k), a Roth, a brokerage account; an RRSP, a TFSA, a margin account) and enter its balance. In Canada, also enter how much of it is in US dollars: US strategies are held with that money.
+4. **Add your accounts.** On **Portfolio**, press **Add an account** for each one, then choose its type (an IRA or 401(k), a Roth, a brokerage account; an RRSP, a TFSA, a margin account) and enter its balance. In Canada, also enter how much of it is in US dollars. The app may plan to convert more in an RRSP, a LIF or a TFSA, so US strategies can be held there; untick **May convert to US dollars** for an account that cannot.
 5. **Check the tax rates.** They start at common ones. Put in your own.
-6. **Build it.** Choose income or growth and press **Build my portfolio**. The app picks the strategies and how much goes in each, the way Cupel builds the sample portfolios on its site. Or pick them yourself: search the list at the bottom and press **Add**. Each starts at 10% of that money. Change the percentages under **What it holds**; whatever you leave over stays in cash.
+6. **Build it.** Choose income or growth and press **Build my portfolio**. The app picks the strategies and how much goes in each, the way Cupel builds the sample portfolios on its site. If it says to convert Canadian dollars, that is for you to do with your broker. Or pick them yourself: search the list at the bottom (**More filters** has the same ones as Cupel's site) and press **Add**. Each starts at 10% of that money. Change the percentages under **What it holds**; whatever you leave over stays in cash.
 7. **See the results.** Go to **Results** and press **Work it out**. You get the yearly withdrawal, the growth and the worst fall, before and after tax. The first time you use a strategy, the app downloads its price history.
 
 While the app starts, one screen says what it is doing. After that, while it works, a panel at the bottom shows the step it is at, with a **Stop** button.
@@ -130,6 +130,10 @@ The optimizer searches on figures before tax.
 
 **Build my portfolio** chooses the strategies as well as the weights, with the method that makes the sample portfolios on Cupel's site (`core/cupel_core/pick.py`). It starts from every backtest graded B or better, variations included, leaves out crypto, near-copies and what your accounts may not hold, and fits the mix with the largest yearly withdrawal, or the most growth with a worst fall of 25%. No strategy gets more than 20% of what the portfolio holds, and none, nor any group that moves together, carries more than 25% of its risk. It works on data chosen with hindsight, so expect less than it shows.
 
+### Canadian dollars converted to US dollars
+
+In Canada, how much to hold in each currency is part of what the app works out, with the weights, whether it chooses the strategies or only sets the amounts (`core/cupel_core/convert.py`). It may convert the Canadian dollars of an RRSP, a LIF or a TFSA, where no tax is due on the exchange, and takes them from as few accounts as it can, the RRSP first. It leaves alone a margin account, an account that backs your borrowing, and any you untick. **Cost of converting** starts at 0; with your broker's in it, the app converts only what is worth that cost, and the cost comes out of your capital. The amount for each account is shown beside it, and you can change it. The app exchanges nothing itself.
+
 ### Finding the right weights
 
 If you pick your strategies yourself, the allocation problem remains: what percentage of each pool should go in each strategy? Tweaking weights by hand and re-evaluating is tedious and biased toward what looks good historically in isolation. **Set the amounts for me**, under your strategies on the Portfolio screen, solves this systematically — it searches the weight space to find the allocation that actually maximises whichever outcome you care about (withdrawal rate, Sortino, CAGR within a drawdown cap, or equal weights as a neutral baseline). The search runs locally in the Python core; results come back as a revised book you can review and save.
@@ -170,7 +174,7 @@ The Portfolio screen is your book editor. Everything you enter here is stored in
 
 **Accounts and pools.** Add one entry per account (e.g. "Roth IRA at Fidelity" and "401(k)", or "RRSP at TD" and "TFSA at Questrade"). Choose your country first if you are not signed in (a signed-in account uses its own), then give each account a type from the table under [Account-type rules](#account-type-rules); the type determines which rules apply.
 
-**The strategy catalogue.** The list at the bottom of the screen has the strategies in the data release, one row each, the first 200 that match your search — each strategy is a set of holdings (equities, ETFs, or synthetics) with a defined rebalancing rule and a full historical run. Pick any strategy and assign it to an account pool at a weight (e.g., 30% of the money in your IRAs in this strategy).
+**The strategy catalogue.** The list at the bottom of the screen has the strategies in the data release, one row each, a page at a time. It is searched as on Cupel's site: by name; by currency, grade and evidence; by how a strategy works; by a smallest or largest value of any figure; and by the shortcuts under **Explore by goal**. Any column sorts it, and **Show** under Rule gives the exact rule. A filter whose values the data release does not have is not shown. Each strategy is a set of holdings (equities, ETFs, or synthetics) with a defined rebalancing rule and a full historical run. Pick any strategy and assign it to an account pool at a weight (e.g., 30% of the money in your IRAs in this strategy).
 
 **Weights.** Within each account you assign percentage weights to strategies. Weights that come to less than 100% of a pool leave the rest in cash; more than 100% is borrowing, which only a margin account may do. The pool balance is set on the account; the Python core allocates the balance across strategies by weight before evaluating the combined result.
 
@@ -227,7 +231,7 @@ Beside it: the median and the 5th percentile at the last year, how often the mon
 
 To have the strategies chosen too, use **Choose strategies for me**, higher on the Portfolio screen. Once you have picked your own strategies, the question becomes: how much of each pool should go in each one? Adjusting weights by hand and re-evaluating is slow and tends to converge on what looked good in isolation rather than what actually works in combination. **Set the amounts for me** automates this search. It is on the Portfolio screen, under the strategies held, once there are two or more. It never adds a strategy.
 
-It finds the holding weights that best achieve one goal, subject to the constraint that all weights remain non-negative and sum to 100% within each pool.
+It finds the holding weights that best achieve one goal, subject to the constraint that all weights remain non-negative and sum to 100% within each pool. In Canada, how much each currency gets is found with them (see [Canadian dollars converted to US dollars](#canadian-dollars-converted-to-us-dollars)).
 
 **Four objectives:**
 
@@ -407,6 +411,7 @@ src/
     corehost.js            Worker host (Node) — synchronous, used by tests
     foldersource.js        storeFromFolder + openFolderSource (no React)
     flatfile.js            releaseFromFolder: FileList → {manifest, parts}
+    search.js              Finding strategies: filters, sorting, pages
     release.js             SHA-256 verification, update() download
     store.js               One interface, three backends: Tauri FS / IndexedDB / memory
     flags.js               Build-time feature flags (VITE_CUPEL_*)

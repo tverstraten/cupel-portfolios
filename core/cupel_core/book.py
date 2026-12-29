@@ -147,6 +147,15 @@ class Rebalanced:
     def curve(self, w):
         return self._parts(w)[0]
 
+    def _open(self, j):
+        """Whether pool j has no fixed share: currency may be converted into or out of it (Settings.flex)."""
+        f = self.s.flex
+        return f is not None and self.s.pool_keys[j] in (f.cad, f.usd)
+
+    def _share(self, j, ws):
+        """Pool j's share of the capital: its own, or what its weights sum to when it has none."""
+        return max(float(ws.sum()), 1e-9) if self._open(j) else self.s.pool_share[self.s.pool_keys[j]]
+
     def _held(self, j, m, ws, growth):
         """(what the pool's columns are worth per day at weights `ws`, by `growth`; its gradient: columns x days),
         the weights of the columns that cannot be held yet moved to those that can; None where no column is held."""
@@ -164,12 +173,14 @@ class Rebalanced:
     def _parts(self, w):
         total, parts = 0.0, {}
         for j, m in self.masks.items():
-            share, carry = self.s.pool_share[self.s.pool_keys[j]], self.carry[self.s.pool_keys[j][0]]
+            carry = self.carry[self.s.pool_keys[j][0]]
             ws = w[m]
+            share = self._share(j, ws)
             H, dH, live = self._held(j, m, ws, self.growth[m])
             # by the pool's base, not ws.sum(): what is above the base is borrowed
             g = H / share - (ws.sum() / share - 1) * carry
-            dg = (dH - carry) / share                   # d g / d w: columns x days
+            # d g / d w: columns x days
+            dg = (dH - H / share) / share if self._open(j) else (dH - carry) / share
             if live is not None and not live.all():
                 g = np.where(live, g, 1.0)
                 dg = np.where(live, dg, 0.0)
@@ -207,16 +218,23 @@ class Rebalanced:
         # d R / d w from the month-end equities' gradients
         pre = {}
         for j, (m, g, ge, carried, dg) in parts.items():
-            share = self.s.pool_share[self.s.pool_keys[j]]
+            share = self._share(j, w[m])
             d = dg[:, self.ends] / ge
-            pre[j] = (m, g, carried, np.cumsum(d, axis=1) - d, share, dg)
+            pre[j] = (m, g, carried, np.cumsum(d, axis=1) - d, share, dg, float(self._open(j)))
         dE = np.zeros((len(me), n))
         for i, t in enumerate(me):
             p = self.pidx[t]
-            for m, g, carried, s_excl, share, dg in pre.values():
-                dE[i, m] = share * carried[p] * (g[t] * s_excl[:, p] + dg[:, t])
+            for m, g, carried, s_excl, share, dg, more in pre.values():
+                dE[i, m] = share * carried[p] * (g[t] * s_excl[:, p] + dg[:, t]) + more * carried[p] * g[t]
         dR = (dE[1:] - (1 + R)[:, None] * dE[:-1]) / E[:-1, None]
         grad = gR @ dR
+        if self.s.flex is not None:
+            # a share of the capital before the conversion, whose cost the first day's equity is short of
+            d0 = np.zeros(n)
+            for j, m in self.masks.items():
+                d0[m] = float(self._open(j))
+            mean = float(W[band].mean())
+            return -mean * eq[0], -(grad * eq[0] + mean * d0), float(W[order[k]] * eq[0])
         return -float(W[band].mean()), -grad, float(W[order[k]])
 
     def daily(self, w):
@@ -224,10 +242,10 @@ class Rebalanced:
         eq, parts = self._parts(w)
         dE = np.zeros((len(w), len(self.days)))
         for j, (m, g, ge, carried, dg) in parts.items():
-            share = self.s.pool_share[self.s.pool_keys[j]]
+            share = self._share(j, w[m])
             d = dg[:, self.ends] / ge
             s_excl = (np.cumsum(d, axis=1) - d)[:, self.pidx]
-            dE[m] = share * carried[self.pidx] * (g * s_excl + dg)
+            dE[m] = share * carried[self.pidx] * (g * s_excl + dg) + float(self._open(j)) * carried[self.pidx] * g
         return eq, dE
 
     def sortino(self, w):
@@ -257,6 +275,8 @@ class Rebalanced:
         t = int(np.argmax(dd))
         s = peak_i[t]
         g_dd = -(dE[:, t] * eq[s] - eq[t] * dE[:, s]) / eq[s] ** 2
+        if self.s.flex is not None:        # from the capital before the conversion, as withdrawal()
+            return -np.log(eq[-1]), -dE[:, -1] / eq[-1], float(dd[t]), g_dd
         return -np.log(eq[-1] / eq[0]), -(dE[:, -1] / eq[-1] - dE[:, 0] / eq[0]), float(dd[t]), g_dd
 
     def margin_room(self, w):
@@ -377,6 +397,9 @@ def risk_shares(w, G, C):
     return part, (G * Cw + (G * w) @ C) / V - 2 * np.outer(part, Cw) / V
 
 
+TRACE = 1e-4            # the least a pool holds while a fit finds how much currency to convert
+
+
 def optimize(s, units, days, pools, starts, spec, label="", say=print):
     """The weights that best meet the spec's builder: the largest withdrawal at s.mc_ruin risk of
     ruin (withdrawal), the largest Sortino (sortino), or the largest growth with max drawdown at
@@ -423,7 +446,22 @@ def optimize(s, units, days, pools, starts, spec, label="", say=print):
         return mcache[key]
 
     cons = []
+    most_of = dict(s.pool_share)             # the most each pool may hold of its own money
+    if s.flex is not None:
+        # what leaves the one pool joins the other, less its cost; no more leaves than may, and none comes back. Each
+        # keeps a trace, for a pool that holds nothing has no curve
+        x = s.flex
+        out, into = (np.array([s.pool_keys[j] == k for j in pools], float) for k in (x.cad, x.usd))
+        both = out + into / (1 - x.fee)
+        held = x.cad_share + x.usd_share / (1 - x.fee)
+        for row, least in ((both, held), (-both, -held), (into, max(x.usd_share, TRACE)),
+                           (out, max(x.cad_share - x.most, TRACE))):
+            cons.append({"type": "ineq", "fun": lambda w, row=row, least=least: row @ w - least,
+                         "jac": lambda w, row=row: row})
+        most_of[x.cad], most_of[x.usd] = x.cad_share, x.usd_share + x.most * (1 - x.fee)
     for j, m in masks.items():
+        if s.flex is not None and s.pool_keys[j] in (s.flex.cad, s.flex.usd):
+            continue
         share = s.pool_share[s.pool_keys[j]]
         cons.append({"type": "ineq", "fun": (lambda w, m=m, s=share: w[m].sum() - s),
                      "jac": (lambda w, m=m: m.astype(float))})
@@ -435,7 +473,7 @@ def optimize(s, units, days, pools, starts, spec, label="", say=print):
                      "jac": lambda w: -lever.astype(float)})
     if lever.any():
         cons.append({"type": "ineq", "fun": lambda w: mev(w)[0], "jac": lambda w: mev(w)[1]})
-    bounds = [[0, s.pool_share[s.pool_keys[j]] + (margin if s.pool_keys[j][1] else 0)] for j in pools]
+    bounds = [[0, most_of[s.pool_keys[j]] + (margin if s.pool_keys[j][1] else 0)] for j in pools]
     # each run's least and most weight: a bound when the run has one column; else its least is a
     # constraint, and its most bounds each column, and is a constraint once a fit breaks it (hi_rows)
     rows_lo = []

@@ -9,8 +9,8 @@
  "parts": [
   {
    "part": "runs.parquet",
-   "sha256": "783536b6fe60df07809ca49b0633ab4f6dfffee6c2d1392424a6526dbec8253f",
-   "bytes": 7330
+   "sha256": "d7a32bf884cd3d82e9cfdb9751861371c090ded560ca72858de1e884e73a9391",
+   "bytes": 8702
   },
   {
    "part": "equity/0000101-0000207.parquet",
@@ -41,6 +41,16 @@
    "part": "simulated.parquet",
    "sha256": "e41ac0cdc3c877e0088ce8e86f095fdcf082dd81a5453d272b4687b5b5582fc5",
    "bytes": 2138
+  },
+  {
+   "part": "mechanism/mechanisms.parquet",
+   "sha256": "6474cd48249b5d0875c134a5648dbdc3eafc51be4a163eb3581be3ae19c04cca",
+   "bytes": 2220
+  },
+  {
+   "part": "mechanism/strategy_mechanisms.parquet",
+   "sha256": "12bfd5553f8a9a00c6d87b3ba99f9091ccacecd0f90e292c67f497a544e7b833",
+   "bytes": 1402
   },
   {
    "part": "reference.json",

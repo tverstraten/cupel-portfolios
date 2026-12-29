@@ -62,7 +62,15 @@ th[data-tip] { text-decoration: underline dotted; text-underline-offset: 3px; }
 .bar .sweep { position: absolute; top: 0; bottom: 0; width: 30%; background: linear-gradient(90deg, transparent, rgba(255, 255, 255, 0.65), transparent); animation: sweep 1.6s linear infinite; }
 @keyframes sweep { from { left: -30%; } to { left: 100%; } }
 
-.fitted { box-sizing: border-box; overflow-y: auto; border: 1px solid var(--border); border-radius: 10px; margin: 8px 0; }
+.filters { border: 1px solid var(--border); border-radius: 10px; padding: 4px 14px 10px; margin: 8px 0; } .filters h4 { margin: 10px 0 4px; }
+.ranges { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 10px; } .ranges span { display: flex; gap: 6px; } .ranges input { width: 50%; min-width: 0; }
+.checks { position: relative; } .checks summary { cursor: pointer; padding: 6px 9px; border: 1px solid var(--border); border-radius: 8px; background: #fff; color: var(--body); }
+.checks > div { position: absolute; z-index: 5; min-width: 220px; max-height: 280px; overflow: auto; padding: 8px 10px; border: 1px solid var(--border); border-radius: 8px; background: #fff; box-shadow: 0 6px 20px rgb(0 0 0 / 15%); }
+.checks > div label { display: flex; flex-direction: row; align-items: center; gap: 7px; padding: 3px 0; color: var(--body); } .checks input { width: auto; }
+.pager { align-items: center; } .pager label { flex-direction: row; align-items: center; gap: 6px; }
+button.sort, button.link { background: none; border: 0; padding: 0; color: inherit; font: inherit; text-align: inherit; cursor: pointer; } button.link { text-decoration: underline; } button.sort { white-space: nowrap; }
+.fitted td.name { min-width: 260px; } .fitted td.source { min-width: 200px; max-width: 260px; overflow-wrap: anywhere; font-size: 12px; } .fitted td { vertical-align: top; } .fitted td > div { white-space: nowrap; } .rule { max-width: 520px; max-height: 160px; overflow: auto; white-space: pre-wrap; font-size: 12px; }
+.fitted { box-sizing: border-box; overflow: auto; border: 1px solid var(--border); border-radius: 10px; margin: 8px 0; }
 .fitted table { margin: 0; border-collapse: separate; border-spacing: 0; } .fitted th { position: sticky; top: 0; background: var(--panel); }
 
 .code { font: 600 28px/1.2 ui-monospace, Consolas, monospace; letter-spacing: 4px; }

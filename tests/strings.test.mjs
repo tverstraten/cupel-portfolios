@@ -8,7 +8,7 @@ import { test } from "node:test";
 import { STRINGS, formats, systemLanguage, translator } from "../src/lib/strings.js";
 import { APP } from "./helpers.mjs";
 
-const SCREENS = ["App.jsx", "Charts.jsx", "Flyover.jsx", "Working.jsx"].map((f) => [f, fs.readFileSync(path.join(APP, "src", f), "utf8")]);
+const SCREENS = ["App.jsx", "Charts.jsx", "Flyover.jsx", "Strategies.jsx", "Working.jsx"].map((f) => [f, fs.readFileSync(path.join(APP, "src", f), "utf8")]);
 const vars = (s) => [...s.matchAll(/\{(\w+)\}/g)].map((m) => m[1]).sort();
 
 test("every string has a French translation, with the same values to fill", () => {
@@ -21,7 +21,7 @@ test("every string has a French translation, with the same values to fill", () =
   }
   // a translation, not the English again (names and symbols aside)
   const same = en.filter((k) => STRINGS.fr[k] === STRINGS.en[k] && /[a-z]{4,}/i.test(STRINGS.en[k]));
-  assert.deepEqual(same, ["acct.type", "app.name", "con.title", "country.CA", "res.calmar", "res.sharpe", "res.sortino", "strat.calmar", "strat.sharpe", "strat.sortino"].filter((k) => same.includes(k)), `not translated: ${same}`);
+  assert.deepEqual(same, ["acct.type", "app.name", "cat.col.calmar", "cat.col.sortino", "con.title", "country.CA", "res.calmar", "res.sharpe", "res.sortino", "strat.calmar", "strat.sharpe", "strat.sortino"].filter((k) => same.includes(k)), `not translated: ${same}`);
 });
 
 test("every key a screen asks for is a string, and every string is asked for", () => {

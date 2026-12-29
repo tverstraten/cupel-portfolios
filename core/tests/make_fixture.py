@@ -46,6 +46,10 @@ SIMULATED = {207: 90}                 # the days before its own that were rebuil
 TRADES = {101: (0.0, None, 1.0), 102: (4.0, 60.0, 0.9), 103: (1.0, 380.0, 1.0), 104: (6.0, 25.0, 1.0),
           105: (0.5, 500.0, 1.0), 106: (2.0, 120.0, 1.0), 107: (0.0, None, 1.0), 205: (0.6, 450.0, 1.0),
           206: (0.9, 380.0, 1.0), 207: (5.0, 40.0, 0.8), 201: (0.0, None, 1.0), 202: (3.0, 90.0, 0.7), 203: (0.8, 400.0, 1.0), 204: (8.0, 20.0, 1.0)}
+MECHANISMS = [("market_risk", "risk-based", None, "The assets' own premium", "paid for holding shares or bonds at all"),
+              ("momentum", "behavioural", None, "Momentum", "what has risen keeps rising for a while"),
+              ("time_series_momentum", "behavioural", "momentum", "Trend following", "holds each while its own price rises")]
+WORKS = [("index fund", "market_risk"), ("trend", "time_series_momentum"), ("momentum", "momentum")]     # by a word of the name
 FIRST, LAST = "2010-01-04", "2025-12-31"
 
 # the books the tests evaluate; BOOK is a Canadian household with a margin account, US a household in the US
@@ -106,7 +110,10 @@ def data_parts():
                          grade="C" if rid in NO_CANDIDATE else "B", evidence_status="inconclusive", fidelity="B", oos_years=0.0, shorts=shorts,
                          turnover=TRADES[rid][0], holding_days=TRADES[rid][1], time_in_market=TRADES[rid][2],
                          crypto=False, first_day=str(d[0]), last_day=str(d[-1]),
-                         cagr=float((eq[-1] / eq[0]) ** (365.25 / (d[-1] - d[0]).astype(int)) - 1)))
+                         cagr=float((eq[-1] / eq[0]) ** (365.25 / (d[-1] - d[0]).astype(int)) - 1),
+                         max_dd=float((1 - eq / np.maximum.accumulate(eq)).max()), fills=int(TRADES[rid][0] * 160),
+                         instruments="named list" if "index fund" in name else "index members",
+                         side="long/short" if shorts else "long-only"))
         eq_rows["run_id"] += [rid] * len(d)
         eq_rows["day"] += [x.astype(object) for x in d]
         eq_rows["equity"] += eq.tolist()
@@ -149,6 +156,12 @@ def data_parts():
         sim["equity"] += (first * back / back[-1]).tolist()
     parts["simulated.parquet"] = parquet_bytes(pa.table({
         "run_id": pa.array(sim["run_id"], pa.int32()), "day": pa.array(sim["day"], pa.date32()), "equity": pa.array(sim["equity"], pa.float64())}))
+    # how each works: two mechanisms, the second a form of the first, and what each strategy is built as
+    parts["mechanism/mechanisms.parquet"] = parquet_bytes(pa.Table.from_pylist([
+        {"name": n, "kind": k, "parent": p, "title": t, "description": d, "ord": i} for i, (n, k, p, t, d) in enumerate(MECHANISMS)]))
+    parts["mechanism/strategy_mechanisms.parquet"] = parquet_bytes(pa.Table.from_pylist([
+        {"strategy_id": r[0], "sleeve": r[1], "view": "built", "mechanism": m} for r in RUNS if r[0] not in VARIATION_OF
+        for m in [next((n for w, n in WORKS if w in r[2]), None)] if m]))
     manifest = {"format": 1, "release_id": 1, "as_of": LAST, "rating_method": "fixture", "made_at": "2026-10-05 00:00:00",
                 "base_release": None, "runs": len(RUNS),
                 "parts": [{"part": k, "sha256": hashlib.sha256(v).hexdigest(), "bytes": len(v)} for k, v in parts.items()]}
@@ -166,7 +179,7 @@ def expected(manifest, parts):
         out[k]["curve_check"] = {"n": len(c["days"]), "first": c["equity"][0], "last": c["equity"][-1], "sum": sum(c["equity"])}
     for builder in ("withdrawal", "sortino", "cagr_dd", "equal"):
         got = s.optimize(BOOK, builder, [101, 102, 103, 104, 201, 202, 203], starts=2, max_dd=0.35)
-        out["optimize"][builder] = {"feasible": got["feasible"], "holdings": got["holdings"],
+        out["optimize"][builder] = {"feasible": got["feasible"], "holdings": got["holdings"], "convert": got["convert"],
                                     "withdrawal": got["evaluation"].get("withdrawal"), "cagr": got["evaluation"].get("cagr")}
     out["build"] = {"book": s.build(BOOK, "withdrawal"), "us_book": s.build(US_BOOK, "cagr_dd")}
     keep = ("withdrawal", "withdrawal_flat", "cagr", "sortino", "max_drawdown", "final")
