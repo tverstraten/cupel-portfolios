@@ -1,4 +1,4 @@
-:root { --bg: #eef6f6; --panel: #fff; --border: #cfe0df; --body: #23302f; --strong: #0d1b1a; --muted: #5d7170;
+:root { --bg: #fafafa; --panel: #fff; --border: #dcdfdf; --body: #23302f; --strong: #0d1b1a; --muted: #5d7170;
         --highlight: #1f4f4a; --good: #1b7f4b; --bad: #b3341f; font: 15px/1.5 system-ui, "Segoe UI", sans-serif; color: var(--body); }
 body { margin: 0; background: var(--bg); }
 .app { max-width: 1100px; margin: 0 auto; padding: 0 20px 40px; }
@@ -41,7 +41,7 @@ td input[type="number"] { width: 110px; }
 .wide { overflow-x: auto; } .wide th, .wide td { white-space: nowrap; } .wide td.name { white-space: normal; min-width: 240px; }
 .chart { width: 100%; height: auto; } .grid { stroke: var(--border); stroke-width: 1; } .tick { font-size: 11px; fill: var(--muted); }
 .line { fill: none; stroke: var(--highlight); stroke-width: 1.8; } .band { fill: none; stroke: var(--highlight); stroke-width: 1; opacity: 0.35; }
-pre { background: #f4f8f8; border: 1px solid var(--border); border-radius: 8px; padding: 10px; font-size: 12px; overflow: auto; }
+pre { background: #f7f7f7; border: 1px solid var(--border); border-radius: 8px; padding: 10px; font-size: 12px; overflow: auto; }
 footer { margin-top: 18px; font-size: 12px; color: var(--muted); }
 
 th[data-tip], h2[data-tip], h3[data-tip] { cursor: help; }
@@ -75,3 +75,43 @@ button.sort, button.link { background: none; border: 0; padding: 0; color: inher
 .fitted table { margin: 0; border-collapse: separate; border-spacing: 0; } .fitted th { position: sticky; top: 0; background: var(--panel); }
 
 .code { font: 600 28px/1.2 ui-monospace, Consolas, monospace; letter-spacing: 4px; }
+
+/* Workspace */
+.app { max-width: 1280px; }
+header, nav { flex-wrap: wrap; }
+header { position: sticky; top: 0; z-index: 4; background: var(--bg); }
+nav button.on { color:white; background:var(--highlight); }
+button:hover:not(:disabled) { box-shadow:0 0 0 2px #38857955; }
+button.secondary, .tools button { color:var(--highlight); background:white; }
+.workspace { margin-top:12px; border:1px solid var(--border); border-radius:12px; background:white; }
+.tools { padding:0 20px; }
+.summary { display:flex; align-items:center; flex-wrap:wrap; gap:16px; padding:10px 20px; color:var(--highlight); background:#f7fbfb; border-top:1px solid var(--border); border-radius:0 0 12px 12px; }
+.summary strong { font-size:19px; }
+h2:first-child, h3:first-child { margin-top:0; }
+h2 { font-size:22px; }
+h3 { font-size:17px; }
+details[data-testid^="fold-"] { border-top:1px solid var(--border); margin-top:8px; padding:4px 0; }
+details[data-testid^="fold-"] > summary { cursor:pointer; color:var(--highlight); font-weight:600; padding:9px 0; }
+summary:hover { color:#127569; }
+.optimizer { background:#f4f9f9; border:1px solid var(--border); border-radius:12px; padding:16px; margin:16px 0; }
+.optimizer fieldset { margin:0; padding:0; border:none; min-width:0; }
+.optimizer input[type=number] { width:85px; }
+.optimizer pre { max-height:145px; }
+.optimizer strong { display:block; font-size:21px; }
+.definitions { margin-left:14px; }
+.defined .tile[data-tip]::after { display:block; content:attr(data-tip); font-size:13px; margin-top:10px; color:var(--muted); }
+.tl, .ts, th { font-size:13px; }
+.tile.main { grid-column:auto; border-width:1px; }
+.tile.main .tv, .tv { font-size:23px; }
+.legend { display:flex; flex-wrap:wrap; gap:14px; }
+.legend span { border-left:5px solid; padding-left:8px; }
+.comparison tr > * { min-width:175px; max-width:310px; white-space:normal; overflow-wrap:anywhere; }
+.comparison tr > :first-child { position:sticky; left:0; background:#f5fafa; }
+.comparison td { font-variant-numeric:tabular-nums; }
+section { overflow-x:auto; }
+@media(max-width:900px) { header { position:static; } .app { padding:0 10px 30px; } main section { padding:14px; } }
+dialog { max-width:min(440px,80vw); border:1px solid var(--border); border-radius:14px; color:var(--body); padding:24px; }
+dialog::backdrop { background:#0d262580; }
+dialog .row { justify-content:end; }
+input, button, select, summary { scroll-margin-top:96px; }
+nav button:focus-visible, :focus-visible { outline:3px solid #2d8080; outline-offset:2px; }

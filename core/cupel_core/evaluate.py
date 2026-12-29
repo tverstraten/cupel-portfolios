@@ -330,7 +330,12 @@ def evaluate(s, extra, rel, holdings, window=None, detail=True, tax=None, step=l
                                       * np.array([B.asof(days, rel.fx_days, rel.fx_vals) if x["sleeve"] == "USD" and s.ccy == "CAD"
                                                   else np.ones(len(days)) for x in rows]))), axis=1)
     order = sorted(range(len(rows)), key=lambda i: -units[first[rows[i]["run"]]][-1])
-    groups = groups_of(corr_of(growth), order, MOVES_WITH)
+    correlations = corr_of(growth)
+    groups = groups_of(correlations, order, MOVES_WITH)
+    # Keep the clustering calculation unchanged. Display only defined coefficients.
+    valid = np.diag(correlations) > 0
+    out["correlations"] = [[float(value) if valid[i] and valid[j] and abs(value) <= 1.0000001 else None
+                            for j, value in enumerate(row)] for i, row in enumerate(correlations)]
     done = {}
 
     def removed(of):

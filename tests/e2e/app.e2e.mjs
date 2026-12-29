@@ -45,8 +45,8 @@ const errors = [];
 before(async () => {
   execFileSync(process.execPath, [path.join(APP, "scripts", "bundle-core.mjs")], { cwd: APP, stdio: "pipe" });
   api = await apiServer(fixture());
-  site = await serveDir(build("dist-e2e", api.url));
-  siteOpt = await serveDir(build("dist-e2e-opt", api.url, { VITE_CUPEL_OPTIMIZER: "off" }));
+  site = await serveDir(build(`dist-e2e-${process.pid}`, api.url));
+  siteOpt = await serveDir(build(`dist-e2e-opt-${process.pid}`, api.url, { VITE_CUPEL_OPTIMIZER: "off" }));
   browser = await chromium.launch({ channel: "msedge", headless: true });
   context = await browser.newContext({ locale: "en-CA", acceptDownloads: true });
   page = await context.newPage();
@@ -58,7 +58,7 @@ before(async () => {
 after(async () => {
   await browser?.close();
   await Promise.all([api?.close(), site?.close(), siteOpt?.close()]);
-  for (const d of ["dist-e2e", "dist-e2e-opt"]) fs.rmSync(path.join(APP, d), { recursive: true, force: true });
+  for (const d of [`dist-e2e-${process.pid}`, `dist-e2e-opt-${process.pid}`]) fs.rmSync(path.join(APP, d), { recursive: true, force: true });
 });
 
 const id = (x) => `[data-testid="${x}"]`;
@@ -89,7 +89,7 @@ test("the app opens, its calculator starts from the app's own files, and until s
   const runtime = asked.filter((u) => /pyodide|cupel_core|\.whl/.test(u));
   assert.ok(runtime.length > 8 && runtime.every((u) => u.startsWith(site.url)), "a runtime file was asked of another address");
   assert.equal(await page.locator(id("signin")).count(), 1);
-  for (const tab of ["book", "results", "data", "account"]) assert.equal(await page.locator(id(`tab-${tab}`)).count(), 0, tab);
+  for (const tab of ["book", "strategies", "allocation", "results", "compare", "data", "account"]) assert.equal(await page.locator(id(`tab-${tab}`)).count(), 0, tab);
   assert.equal(await page.locator(id("data-line")).count(), 0);
   assert.equal(api.requests.length, 0, "cupel was asked for something before anyone signed in");
 });
@@ -160,18 +160,22 @@ test("a portfolio is entered by hand: accounts, their money, strategies and weig
   await page.selectOption(id("acct-type-0"), "RRSP");
   await page.fill(id("acct-name-0"), "RRSP");
   await page.fill(id("acct-balance-0"), "400000");
+  await page.click(id("fold-fx")+" summary");
   await page.fill(id("acct-usd-0"), "150000");
+  await page.click(id("tab-allocation"));
   await page.waitForSelector(id("pools"));
   assert.match(await page.textContent(id("capital")), /400,000 CAD in all/);
   const pools = await page.locator(`${id("pools")} li`).allTextContents();
   assert.equal(pools.length, 2);
   assert.match(pools[0], /CAD registered: 250,000 CAD \(62\.5% of the total\)/);
   // a strategy is added to the money it may be held in, and only there
+  await page.click(id("tab-strategies"));
   await page.fill(id("cat-search"), "index fund");
   assert.equal(await page.locator(`${id("catalogue")} tbody tr`).count(), 2);
   await page.click(id("add-101-CAD-0"));
   await page.click(id("add-201-USD-0"));
   assert.equal(await page.locator(id("add-101-USD-0")).count(), 0);           // a CAD run is never offered US dollars
+  await page.click(id("tab-allocation"));
   await page.fill(id("weight-101-CAD-0"), "100");
   await page.fill(id("weight-201-USD-0"), "60");
   const totals = await page.locator(`${id("pool-totals")} li`).allTextContents();
@@ -221,7 +225,7 @@ test("a portfolio opened from a file works out to the expected figures, to the l
 });
 
 test("a rule the portfolio breaks is said, and the portfolio is left as entered", async () => {
-  await page.click(id("tab-book"));
+  await page.click(id("tab-allocation"));
   await page.fill(id("weight-101-CAD-0"), "60");                              // the registered accounts now hold more than they have
   assert.match((await page.locator(`${id("pool-totals")} li`).allTextContents())[0], /CAD registered: 118\.6% of its money is invested \(more than it has\)/);
   await page.fill(id("book-name"), "Mine");
@@ -248,7 +252,7 @@ test("the portfolio is saved to a file that opens again as the same portfolio", 
 
 test("French: every screen, chosen once and kept", async () => {
   await page.selectOption(id("lang"), "fr");
-  assert.equal(await page.textContent(id("tab-book")), "Portefeuille");
+  assert.equal(await page.textContent(id("tab-book")), "Comptes");
   assert.match(await page.textContent("footer"), /pas des conseils/);
   await page.click(id("tab-data"));
   assert.match(await page.textContent(id("data-state")), /Données en date du 2025-12-31/);
@@ -256,7 +260,7 @@ test("French: every screen, chosen once and kept", async () => {
   assert.match(await page.textContent(id("signed-in")), /Connecté : someone@example\.com, Ontario/);
   await page.reload();
   await ready();
-  assert.equal(await page.textContent(id("tab-book")), "Portefeuille");        // remembered
+  assert.equal(await page.textContent(id("tab-book")), "Comptes");        // remembered
   await fetched();
   assert.match(await page.textContent(id("core-status")), /Données en date du 2025-12-31/);
   await page.selectOption(id("lang"), "en");
@@ -280,7 +284,7 @@ test("started again, the app is still signed in and asks for newer data by itsel
     assert.equal(await page.locator(id("signin")).count(), 0);                 // unreachable is not signed out
     await page.click(id("tab-account"));
     assert.match(await page.textContent(id("signed-in")), /Signed in as someone@example\.com, Ontario/);
-    await page.click(id("tab-book"));
+    await page.click(id("tab-allocation"));
     await page.waitForSelector(id("holdings"));
     assert.equal(await page.inputValue(id("book-name")), "Mine");
     assert.equal(await page.locator(`${id("holdings")} tbody tr`).count(), 7);
@@ -313,6 +317,7 @@ test("signed out, or its sign-in ended by cupel, the app asks to sign in again; 
   assert.equal(api.requests.length, before, "signed out, the app still asked cupel for something");
   await signIn();
   await fetched();
+  await page.click(id("tab-allocation"));
   await page.waitForSelector(id("holdings"));
   assert.equal(await page.inputValue(id("book-name")), "Mine");               // the same portfolio, on this machine all along
   // cupel ends the sign-in (the token revoked): the next start finds out and asks to sign in; nothing is lost
@@ -454,6 +459,7 @@ test("starting up is one splash that says what is being done, and it never keeps
   assert.equal(await p.locator(id("splash")).count(), 0);
   await p.waitForSelector(`${id("working")}[data-task="sync"]`);
   await p.click(id("acct-add"));
+  await p.click(id("tab-strategies"));
   await p.waitForSelector(id("catalogue"));
   await own.close();
 });
@@ -465,6 +471,7 @@ test("the amounts for the strategies held are found as expected, and the search 
   await ready(off);
   await signIn(off);
   await off.click(id("acct-add"));
+  await off.click(id("tab-strategies"));
   await off.waitForSelector(id("catalogue"));
   assert.equal(await off.locator(id("optimizer")).count(), 0);
   assert.equal(await off.locator(id("auto")).count(), 0);
@@ -486,8 +493,10 @@ test("the amounts for the strategies held are found as expected, and the search 
   await p.setInputFiles(id("book-file"), { name: "b.json", mimeType: "application/json",
                                            buffer: Buffer.from(JSON.stringify({ kind: "cupel-book", version: 1, book: BOOK })) });
   await p.waitForFunction((sel) => document.querySelectorAll(sel).length === 7, `${id("holdings")} tbody tr`);
-  assert.equal(await p.locator("nav button").count(), 4);                     // it is part of the Portfolio page, not a page
+  assert.equal(await p.locator("nav button").count(), 7);                     // both searches share the Allocation tab
+  await p.click(id("tab-allocation"));
   const during = api.requests.length;
+  await p.selectOption(id("universe"), "held");
   await p.click(id("opt-run"));
   await p.waitForSelector(id("stop"));
   await p.click(id("stop"));                                                  // stopped in the middle
@@ -519,12 +528,17 @@ test("all in Canadian dollars: a portfolio built converts some to US dollars, sa
   await p.selectOption(id("acct-type-0"), "RRSP");
   await p.fill(id("acct-name-0"), "RRSP");
   await p.fill(id("acct-balance-0"), "400000");
+  await p.click(id("fold-fx")+" summary");
   await p.waitForSelector(id("acct-convert-0"));
   assert.equal(await p.locator(id("convert-todo")).count(), 0);
   // a US strategy can be added though no US dollars are held: a tenth is converted for it
+  await p.click(id("tab-strategies"));
   await p.click(id("add-101-CAD-0"));
+  await p.click(id("tab-allocation"));
   await p.fill(id("weight-101-CAD-0"), "100");
+  await p.click(id("tab-strategies"));
   await p.click(id("add-usd-201"));
+  await p.click(id("tab-allocation"));
   await p.waitForSelector(id("weight-201-USD-0"));
   assert.equal(await p.inputValue(id("acct-convert-0")), "40000");
   await p.waitForFunction((sel) => document.querySelector(sel).value === "100", id("weight-101-CAD-0"));
@@ -532,6 +546,14 @@ test("all in Canadian dollars: a portfolio built converts some to US dollars, sa
   await p.click(id("auto-build"));
   await p.waitForSelector(id("auto-built"), { timeout: 300000 });
   await p.waitForFunction((sel) => !document.querySelector(sel), id("stop"), { timeout: 120000 });
+  assert.equal(await p.inputValue(id("acct-convert-0")), "40000");
+  await p.fill(id("scenario-name"), "Test preview");
+  await p.click(id("scenario-save"));
+  await p.click(id("tab-compare"));
+  await p.waitForSelector(id("comparison"));
+  assert.match(await p.textContent(id("comparison")), /Test preview/);
+  await p.click(id("tab-allocation"));
+  await p.click(id("opt-use"));
   const got = Number(await p.inputValue(id("acct-convert-0")));
   assert.ok(got > 40000 && got <= 400000, `${got} converted`);
   assert.match(await p.textContent(id("convert-todo")), /CAD in RRSP/);
@@ -541,7 +563,7 @@ test("all in Canadian dollars: a portfolio built converts some to US dollars, sa
   const cells = (table, n) => p.locator(`${id(table)} tbody tr td:nth-child(${n})`).allTextContents();
   const sortAll = async () => {
     const seen = [];
-    for (const table of await p.locator("main table").all()) {
+    for (const table of await p.locator("main table[data-testid]:visible").all()) {
       const name = await table.getAttribute("data-testid"), rows = await table.locator("tbody tr").count();
       const plain = await table.locator("thead th").evaluateAll((ths) => ths.filter((h) => h.textContent && !h.querySelector("button.sort")).map((h) => h.textContent));
       assert.deepEqual(plain, name === "catalogue" ? ["Rule"] : [], name);
@@ -556,7 +578,12 @@ test("all in Canadian dollars: a portfolio built converts some to US dollars, sa
     }
     return seen;
   };
-  assert.deepEqual(await sortAll(), ["accounts", "holdings", "catalogue"]);
+  assert.deepEqual(await sortAll(), ["holdings"]);
+  await p.click(id("tab-book"));
+  assert.deepEqual(await sortAll(), ["accounts"]);
+  await p.click(id("tab-strategies"));
+  assert.deepEqual(await sortAll(), ["catalogue"]);
+  await p.click(id("tab-allocation"));
   const weights = () => p.locator(`${id("holdings")} tbody input`).evaluateAll((all) => all.map((x) => Number(x.value)));
   await p.click(id("holdings-sort-name"));
   await p.click(id("holdings-sort-weight"));
@@ -571,6 +598,7 @@ test("all in Canadian dollars: a portfolio built converts some to US dollars, sa
   await p.click(id("auto-build"));
   await p.waitForSelector(id("auto-built"), { timeout: 300000 });
   await p.waitForFunction((sel) => !document.querySelector(sel), id("stop"), { timeout: 120000 });
+  await p.click(id("opt-use"));
   await p.click(id("auto-results"));
   assert.equal(await p.locator(id("no-breaks")).count(), 1);
   const main = p.locator(`${id("result")} .tiles > .tile`).first();
@@ -579,6 +607,7 @@ test("all in Canadian dollars: a portfolio built converts some to US dollars, sa
   const amount = Number((await main.locator(".tv").textContent()).replace(/[^\d]/g, ""));
   assert.ok(Math.abs(amount - 400000 * await raw("fig-withdrawal", p)) < 1, String(amount));
   if (process.env.SHOT) await p.screenshot({ path: process.env.SHOT.replace(/\.png$/, "-annual.png"), fullPage: true });
+  for (const group of ["afterTax","strategies"]) await p.click(id("fold-"+group)+" summary");
   const seen = await sortAll();
   for (const x of ["tax-holdings", "strategy-figures", "contribution", "result-holdings"]) assert.ok(seen.includes(x), `${x} in ${seen}`);
   await p.click(id("contribution-sort-name"));
@@ -588,10 +617,11 @@ test("all in Canadian dollars: a portfolio built converts some to US dollars, sa
   const words = await cells("contribution", 1);
   assert.deepEqual(words, [...words].sort((a, b) => a.localeCompare(b)));
   // made for growth, it does not
-  await p.click(id("tab-book"));
+  await p.click(id("tab-allocation"));
   await p.selectOption(id("auto-aim"), "cagr_dd");
   await p.click(id("auto-build"));
   await p.waitForFunction((sel) => !document.querySelector(sel), id("stop"), { timeout: 300000 });
+  await p.click(id("opt-use"));
   await p.click(id("auto-results"));
   assert.equal(await p.locator(".tile.main").count(), 0);
   assert.ok((await raw("fig-withdrawal", p)) > 0);
@@ -599,12 +629,15 @@ test("all in Canadian dollars: a portfolio built converts some to US dollars, sa
   await p.setInputFiles(id("book-file"), { name: "b.json", mimeType: "application/json", buffer: Buffer.from(JSON.stringify({ kind: "cupel-book", version: 1, book: {
     country: "CA", accounts: [{ name: "RRSP", type: "RRSP", balance: 400000, usd: 0, convert: 40000 }], holdings: [{ run: 101, sleeve: "CAD", lever: false, weight: 0.9 }] } })) });
   await p.waitForFunction((sel) => document.querySelectorAll(sel).length === 1, `${id("holdings")} tbody tr`);
+  await p.click(id("tab-allocation"));
   await p.click(id("auto-build"));
   await p.waitForSelector(id("auto-built"), { timeout: 300000 });
   await p.waitForFunction((sel) => !document.querySelector(sel), id("stop"), { timeout: 120000 });
+  await p.click(id("opt-use"));
   await p.click(id("auto-undo"));
   await p.waitForFunction((sel) => document.querySelector(sel).value === "40000", id("acct-convert-0"));
   // an account that may not convert is left as it is
+  await p.click(id("tab-book"));
   await p.uncheck(id("acct-may-0"));
   await p.waitForFunction((sel) => !document.querySelector(sel), id("acct-convert-0"));
   assert.equal(await p.locator(id("convert-todo")).count(), 0);
@@ -618,6 +651,7 @@ test("the strategies are searched as on the website: filters, shortcuts, kinds, 
   await signIn(p);
   await p.click(id("tab-book"));
   await p.click(id("acct-add"));
+  await p.click(id("tab-strategies"));
   await p.waitForSelector(id("catalogue"));
   const names = () => p.locator(`${id("catalogue")} tbody td.name`).allTextContents();
   assert.equal((await names()).length, 13);
@@ -684,6 +718,7 @@ test("an American's portfolio: US account types, US dollars, no margin settings,
   assert.deepEqual(await p.locator(`${id("catalogue")} tbody tr td:nth-child(2)`).allTextContents(), Array(7).fill("USD"));
   assert.equal(await p.locator(id("add-204-USD-0")).count(), 0);
   // built for them: chosen by the core, put in the portfolio and worked out; what was there can be put back
+  await p.click(id("tab-strategies"));
   await p.click(id("add-202-USD-0"));
   // every step it shows, and how full the bar was, from the press to the end
   await p.evaluate(() => { window.steps = []; new MutationObserver(() => {
@@ -691,10 +726,12 @@ test("an American's portfolio: US account types, US dollars, no margin settings,
     const at = w.getBoundingClientRect(), now = `${w.dataset.task} ${w.dataset.step}`, full = Number(document.querySelector("[data-testid=working-bar]").getAttribute("aria-valuenow"));
     if (window.steps.at(-1)?.now !== now || window.steps.at(-1).full !== full) window.steps.push({ now, full, seen: at.top >= 0 && at.bottom <= innerHeight });
   }).observe(document.body, { subtree: true, childList: true, attributes: true }); });
+  await p.click(id("tab-allocation"));
   await p.click(id("auto-build"));
   await p.waitForSelector(id("working"));
   if (process.env.SHOT) { await p.waitForTimeout(300); await p.screenshot({ path: process.env.SHOT.replace(/\.png$/, "-working.png") }); }
   await p.waitForSelector(id("auto-built"), { timeout: 300000 });
+  await p.click(id("opt-use"));
   assert.ok((await p.locator(`${id("holdings")} tbody tr`).count()) >= 5);
   await p.waitForFunction((sel) => !document.querySelector(sel), id("stop"), { timeout: 120000 });
   await p.waitForFunction((sel) => !document.querySelector(sel), id("working"));
@@ -706,17 +743,19 @@ test("an American's portfolio: US account types, US dollars, no margin settings,
   assert.ok(Math.abs((await raw("fig-withdrawal", p)) - 0) > 0.01);
   assert.match(await p.textContent(id("passed")), /\d+ strategies passed the screens; \d+ are held/);
   assert.equal(await p.locator(id("no-breaks")).count(), 1);
-  await p.click(id("tab-book"));
+  await p.click(id("tab-allocation"));
   await p.click(id("auto-undo"));
   assert.deepEqual(await p.locator(`${id("holdings")} tbody tr td:first-child`).allTextContents(), ["US trend following"]);
   await p.fill(id("weight-202-USD-0"), "0");
+  await p.click(id("tab-strategies"));
   await p.click(id("add-201-USD-0"));
   await p.click(id("add-203-USD-0"));
+  await p.click(id("tab-allocation"));
   await p.fill(id("weight-201-USD-0"), "50");
   await p.fill(id("weight-203-USD-0"), "40");
   await p.click(id("tab-results"));
   await p.click(id("evaluate"));
-  await p.waitForSelector(id("result"), { timeout: 120000 });
+  await p.waitForSelector(id("cash"), { timeout: 120000 });
   assert.match(await p.textContent(id("cash")), /USD: 10\.0% of the total is cash/);
   assert.equal(await p.locator(id("no-breaks")).count(), 1);
   assert.ok((await raw("fig-withdrawal", p)) > 0.01);
@@ -731,6 +770,7 @@ test("an American's portfolio: US account types, US dollars, no margin settings,
   await p.click(id("tab-book"));
   assert.equal(await p.inputValue(id("tax-gains")), "15");
   assert.equal(await p.locator(id("tax-dividends")).count(), 0);                 // Canada's
+  await p.click(id("fold-tax")+" summary");
   await p.fill(id("tax-gains"), "25");
   await p.click(id("tab-results"));
   await p.click(id("evaluate"));
@@ -760,16 +800,17 @@ test("everything a person can press, fill in or read a figure under has a flyove
   await fetched(p);
   await p.setInputFiles(id("book-file"), { name: "b.json", mimeType: "application/json",
                                            buffer: Buffer.from(JSON.stringify({ kind: "cupel-book", version: 1, book: BOOK })) });
+  await p.click(id("tab-allocation"));
   await p.waitForSelector(id("holdings"));
   await p.click(id("tab-results"));
   await p.click(id("evaluate"));
-  await p.waitForSelector(id("result-holdings"), { timeout: 180000 });
+  await p.waitForSelector(id("result-holdings"), { state: "attached", timeout: 180000 });
   for (const lang of ["en", "fr"]) {
     await p.selectOption(id("lang"), lang);
-    await p.click(id("tab-book"));
+    await p.click(id("tab-strategies"));
     if (!(await p.locator(id("cat-filters")).count())) await p.click(id("cat-more"));       // the filters have their flyovers too
     assert.deepEqual(await bare(), [], `${lang}, the filters`);
-    for (const tab of ["book", "results", "data", "account"]) {
+    for (const tab of ["book", "strategies", "allocation", "results", "compare", "data", "account"]) {
       await p.click(id(`tab-${tab}`));
       assert.deepEqual(await bare(), [], `${lang}, ${tab}`);
     }
@@ -786,7 +827,7 @@ test("everything a person can press, fill in or read a figure under has a flyove
   await p.mouse.move(2, 2);
   await p.waitForFunction((sel) => !document.querySelector(sel), id("flyover"));
   // a button that is switched off still says what it is for
-  await p.click(id("tab-book"));
+  await p.click(id("tab-strategies"));
   const off = p.locator("button:disabled", { hasText: "Added" }).first();
   await off.scrollIntoViewIfNeeded();
   const box = await off.boundingBox();
@@ -822,16 +863,17 @@ test("an account that backs the margin is renamed and still does; a portfolio ke
   const book = { country: "CA", accounts: [{ name: "tfsa todd", type: "TFSA", balance: 100000, usd: 0 }, { name: "margin", type: "MARGIN", balance: 200000, usd: 0 }],
                  buying_power: 400000, collateral: ["tfsa1"], margin: "on", rebalance: "M", years: 30, ruin: 0.05, inflation: 0.02, holdings: [] };
   await p.setInputFiles(id("book-file"), { name: "b.json", mimeType: "application/json", buffer: Buffer.from(JSON.stringify({ kind: "cupel-book", version: 1, book })) });
-  await p.waitForSelector(id("pools"));
+  await p.waitForSelector(id("pools"), {state:"attached"});
   assert.match(await p.textContent(id("notice")), /"tfsa1" was ticked under "Backs the margin"/);
   assert.equal(await p.isChecked(id("acct-collateral-0")), false);
+  await p.click(id("fold-margin")+" summary");
   await p.check(id("acct-collateral-0"));
   await p.fill(id("acct-name-0"), "mine");
   await p.press(id("acct-name-0"), "Tab");
   assert.equal(await p.inputValue(id("acct-name-0")), "mine");
   assert.equal(await p.isChecked(id("acct-collateral-0")), true);
   await p.waitForFunction(() => !/collateral names/.test(document.body.textContent));
-  await p.waitForSelector(id("pools"));
+  await p.waitForSelector(id("pools"), {state:"attached"});
   await ctx.close();
 });
 
@@ -847,6 +889,7 @@ test("the strategy list scrolls in its own box, no taller than the window leaves
   await p.waitForSelector(id("tab-book"), { timeout: 30000 });
   await fetched(p);
   if (!(await p.locator(id("catalogue")).count())) await p.click(id("acct-add"));
+  await p.click(id("tab-strategies"));
   await p.waitForSelector(id("catalogue"));
   // a list as long as the real one's
   await p.evaluate((sel) => { const b = document.querySelector(`${sel} tbody`), rows = [...b.rows]; for (let i = 0; i < 25; i++) for (const r of rows) b.append(r.cloneNode(true)); }, id("catalogue"));
@@ -872,4 +915,59 @@ test("the strategy list scrolls in its own box, no taller than the window leaves
   }
   assert.ok(heights[1] > heights[0] && heights[0] > heights[2], String(heights));
   await ctx.close();
+});
+
+test("the example, definitions and independent scenarios work without a guided setup", async () => {
+  const ctx = await browser.newContext({ locale: "en-CA", viewport: {width: 1140, height: 760} });
+  const p = await ctx.newPage();
+  const click = k => p.click(id(k));
+  const button = name => p.getByRole("button", {name, exact:true}).first().click();
+  const errors = [];
+  p.on("pageerror", e => errors.push(e.message));
+  try {
+    await p.goto(site.url);
+    await ready(p);
+    await p.setInputFiles(id("folder-input"), path.join(APP, "sample"));
+    await click("tab-strategies");
+    await p.waitForSelector(id("catalogue"));
+    assert.equal(await p.locator(id("add-101-CAD-0")).count(), 0);
+    await click("tab-book");
+    await p.click(id("fold-withdraw")+" summary");
+    await click("example");
+    await p.waitForSelector(id("holdings"));
+    assert.equal(await p.locator(id("holdings")+" tbody tr").count(), 3);
+    await click("tab-results");
+    await click("evaluate");
+    await p.waitForSelector(id("fig-cagr"), {timeout:120000});
+    await p.check(".definitions input");
+    await p.click(id("fold-correlations")+" summary");
+    assert.equal(await p.locator(id("fold-correlations")+" tbody tr").count(), 3);
+    await p.fill(id("scenario-name"), "Original");
+    await click("scenario-save");
+    await click("tab-compare");
+    await button("Duplicate");
+    await p.getByText("Original (2)", {exact:true}).first().waitFor();
+    await button("Rename");
+    const input = p.locator(".comparison form input");
+    await input.fill("Second");
+    await input.press("Enter");
+    await p.getByText("Second", {exact:true}).first().waitFor();
+    assert.equal(await p.locator("svg polyline").count(), 3);
+    await p.locator(".comparison input[type=checkbox]").first().uncheck();
+    assert.equal(await p.locator("svg polyline").count(), 2);
+    await button("Remove");
+    await click("scenario-confirm");
+    await p.waitForFunction(() => document.querySelectorAll(".comparison thead th").length === 3);
+    await p.reload();
+    await ready(p);
+    assert.equal(await p.locator(id("fold-withdraw")).evaluate(el => el.open), true);
+    await click("tab-results");
+    assert.ok(await p.isChecked(".definitions input"));
+    await click("tab-compare");
+    await button("Open as copy");
+    await click("scenario-confirm");
+    await p.waitForSelector(id("holdings"));
+    assert.equal(await p.inputValue(id("book-name")), "Second");
+    assert.deepEqual(errors, []);
+  } finally { await ctx.close(); }
 });

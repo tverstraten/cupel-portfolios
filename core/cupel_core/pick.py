@@ -34,13 +34,15 @@ def first_value(v):
     return v[int(np.argmax(~np.isnan(v)))]
 
 
-def admit(s, extra, rel, say):
+def admit(s, extra, rel, say, eligible=None):
     """(the candidates kept, the days, each one's values on them in the book's currency): steps 1 and 2. Those of every
     currency are read, whatever the accounts hold, as the samples' build does: the days are every candidate's, and
     which move together is asked of them all. Only one its accounts may hold gets a column (build)."""
     sleeves = rel.candidate_sleeves()
     cand, seen = [], set()
     for r in (r for sleeve in sleeves for r in rel.candidates(sleeve)):
+        if eligible is not None and r["run"] not in eligible:
+            continue
         d, v, margin = rel.curve(r["run"])
         key = (r["sleeve"], d.tobytes(), np.round(v / v[0], 9).tobytes())
         if key in seen:                     # the same curve under another name
@@ -54,7 +56,7 @@ def admit(s, extra, rel, say):
         sim = rel.simulated.get(r["run"]) if late else None
         cand.append(dict(r, days=d, vals=v, margin=margin, late=d[0] if late else None, sim=sim))
     if not cand:
-        raise CoreError("this data has no strategy graded B or better that these accounts may hold")
+        raise CoreError("no eligible strategy matches these accounts and filters")
     n = len(cand)
     lo = max(WINDOW_START, max(r["days"][0] for r in ([r for r in cand if r["late"] is None] or cand)))
     hi = min(r["days"][-1] for r in cand)
@@ -99,9 +101,9 @@ def pbo(returns, blocks=16):
     return float((((outside < best).sum(0) / (len(returns) - 1)) < 0.5).mean())
 
 
-def spec_of(s, extra, builder, cand, col_run, days, v):
+def spec_of(s, extra, builder, cand, col_run, days, v, cap, drawdown):
     """The limits the fit keeps: the samples' own, and those on strategies with a short history."""
-    spec = B.Spec(builder, col_run, [0] * len(col_run), len(cand), extra["margin_share"], MAX_DD)
+    spec = B.Spec(builder, col_run, [0] * len(col_run), len(cand), extra["margin_share"], drawdown)
     spec.run_mfac = np.array([np.maximum(1.0, np.nan_to_num(B.asof(days, r["days"], r["margin"]), nan=1.0)) for r in cand])
     spec.mfac_days = days
     young = []
@@ -119,7 +121,7 @@ def spec_of(s, extra, builder, cand, col_run, days, v):
         by.setdefault(r["strategy"], []).append(i)
     grown = np.array([x[-1] / first_value(x) for x in v])
     together = groups_of(corr_of(ret), list(np.argsort(grown)[::-1]), RISK_GROUP_CORR)
-    spec.strategies, spec.strategy_max = list(by.values()), STRATEGY_MOST
+    spec.strategies, spec.strategy_max = list(by.values()), cap
     spec.risk_groups, spec.risk_max, spec.run_cov = spec.strategies + together, RISK_MOST, cov_of(ret)
     return spec
 
@@ -201,13 +203,19 @@ def fit(conv, s, units, days, pools, spec, rng, say, step):
     return w, ok
 
 
-def build(conv, rel, builder, seed, say, step=lambda *a: None):
+def build(conv, rel, builder, seed, say, step=lambda *a: None, limits=None):
     """(the holdings, whether they meet every limit, what they were chosen from, the settings' rest they are held under)
     for the accounts of `conv`, by `builder`: withdrawal or cagr_dd. What may be converted to US dollars is, where that is better.
     `step(name[, done, total])` is told what it is at: compare, choose, weights."""
     step("compare")
     s, extra = conv.open()
-    cand, days, v = admit(s, extra, rel, say)
+    limits = limits or {}
+    cap = float(limits.get("cap", STRATEGY_MOST))
+    drawdown = float(limits.get("drawdown", MAX_DD))
+    if not (0 < cap <= 1 and 0 < drawdown < 1):
+        raise CoreError("invalid allocation or drawdown limit")
+    eligible = set(limits["runs"]) if "runs" in limits else None
+    cand, days, v = admit(s, extra, rel, say, eligible)
     ends = v[:, B.month_ends(days)]
     considered = {"candidates": len(cand), "overfitting": pbo(np.nan_to_num(ends[:, 1:] / ends[:, :-1] - 1))}
     if s.flex is not None:
@@ -224,9 +232,9 @@ def build(conv, rel, builder, seed, say, step=lambda *a: None):
                 col_run.append(i)
     for j, k in enumerate(s.pool_keys):
         if not any(c[1] == j for c in cols):
-            raise CoreError(f"no strategy graded B or better may be held in the {pool_label(k, s.ccy)} accounts")
+            raise CoreError(f"no eligible strategy may be held in the {pool_label(k, s.ccy)} accounts")
     pools = np.array([j for _, j in cols])
-    spec = spec_of(s, extra, builder, cand, col_run, days, v)
+    spec = spec_of(s, extra, builder, cand, col_run, days, v, cap, drawdown)
     units = B.rebased(v[col_run])
     w, ok = fit(conv, s, units, days, pools, spec, np.random.default_rng(seed), say, step)
     held = [(rid, s.pool_keys[j]) for rid, j in cols]

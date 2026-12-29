@@ -203,14 +203,16 @@ test("Save to a file asks where in the system's own window, writes the portfolio
 });
 
 test("a portfolio is built in the real program, and what it held can be put back", { skip }, async () => {
+  await page.click(id("tab-allocation"));
   await page.click(id("auto-build"));
   await page.waitForSelector(id("auto-built"), { timeout: 400000 });
   await page.waitForFunction((sel) => !document.querySelector(sel), id("stop"), { timeout: 240000 });
   assert.ok(fs.existsSync(path.join(DATA, "releases", "1", "candidates", "CAD.parquet")));
+  await page.click(id("opt-use"));
   await page.click(id("auto-results"));
   assert.equal(await page.locator(id("no-breaks")).count(), 1);
   assert.ok(Number(await page.getAttribute(id("fig-withdrawal"), "data-raw")) > 0.01);
-  await page.click(id("tab-book"));
+  await page.click(id("tab-allocation"));
   await page.click(id("auto-undo"));
   await page.waitForFunction((sel) => document.querySelectorAll(sel).length === 7, `${id("holdings")} tbody tr`);
 });
@@ -252,7 +254,7 @@ test("started with cupel unreachable, it has everything and still works", { skip
     await fetched("offline");
     await page.click(id("tab-account"));
     assert.match(await page.textContent(id("signed-in")), /someone@example\.com, Quebec/);
-    await page.click(id("tab-book"));
+    await page.click(id("tab-allocation"));
     await page.waitForSelector(id("holdings"));
     assert.equal(await page.inputValue(id("book-name")), "Ours");
     await page.click(id("tab-results"));

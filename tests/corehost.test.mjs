@@ -65,6 +65,11 @@ test("a book's pools and its evaluation are the expected figures", () => {
   for (const k of ["withdrawal", "withdrawal_flat", "cagr", "sortino", "max_drawdown", "final"]) {
     assert.ok(near(r[k], EXPECTED.book[k]), `${k}: ${r[k]} computed, ${EXPECTED.book[k]} expected, by ${r[k] - EXPECTED.book[k]}`);
   }
+  assert.equal(r.correlations.length, r.strategies.length);
+  r.correlations.forEach((row, i) => {
+    assert.ok(near(row[i], 1));
+    row.forEach((v,j) => assert.ok(near(v, r.correlations[j][i])));
+  });
   assert.equal(r.curve.days.length, EXPECTED.book.curve_check.n);
   assert.ok(near(r.curve.equity.reduce((a, b) => a + b, 0), EXPECTED.book.curve_check.sum, 1e-8));
   assert.deepEqual(r.breaks, []);
@@ -107,4 +112,31 @@ test("the self-check passes on the release's reference portfolios and fails on o
   const bad = core.call("self_check", { cases });
   assert.deepEqual(bad.map((c) => c.ok), [false, true]);
   assert.equal(bad[0].differences[0].figure, "cagr");
+});
+
+test("full search validates allocation and drawdown limits and respects an empty grade filter", () => {
+  for (const limits of [{cap:0}, {cap:1.1}, {drawdown:1}]) {
+    assert.throws(() => core.call("build", { book:BOOK, builder:"cagr_dd", limits }), /invalid allocation or drawdown limit/);
+  }
+  assert.throws(() => core.call("build", { book:BOOK, builder:"withdrawal", limits:{runs:[]} }), /no eligible strategy/);
+});
+
+test("the full search uses a custom strategy cap, approved runs and historical decline limit", () => {
+  const book = { ...BOOK, accounts: [{ name:"RRSP", type:"RRSP", balance:400000, usd:0 }],
+    margin:"off", buying_power:0, collateral:[], holdings:[] };
+  const catalogue = core.call("catalogue");
+  const runs = catalogue.map(r => r.run_id).filter(id => id !== 101);
+  const limits = { cap:0.18, drawdown:0.20, runs };
+  const got = core.call("build", { book, builder:"cagr_dd", limits });
+  assert.ok(got.feasible);
+  const weights = new Map();
+  for (const h of got.holdings) {
+    assert.ok(runs.includes(h.run));
+    const key = catalogue.find(r => r.run_id === h.run).strategy_id;
+    weights.set(key, (weights.get(key) ?? 0) + h.weight);
+  }
+  assert.ok(Math.max(...weights.values()) <= limits.cap + 1e-6);
+  book.accounts[0].convert = got.convert.RRSP ?? 0;
+  const r = core.call("evaluate", { book:{...book,holdings:got.holdings}, detail:false });
+  assert.ok(r.max_drawdown <= limits.drawdown + 1e-6);
 });

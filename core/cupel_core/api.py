@@ -236,14 +236,14 @@ class Session:
                 "evaluation": evaluate(s, extra, rel, held, detail=False),
                 "note": "fitted to these accounts and this list as given; cupel's own examples add screens and limits"}
 
-    def build(self, book, builder, say=None, step=None):
+    def build(self, book, builder, say=None, step=None, limits=None):
         """A portfolio for the book's accounts, its strategies chosen and weighted as cupel builds its sample portfolios
-        (pick.py): `withdrawal`, or `cagr_dd` with a worst fall of pick.MAX_DD. Returns {holdings, feasible}."""
+        (pick.py): `withdrawal`, or `cagr_dd` with a default worst fall of pick.MAX_DD. Returns {holdings, feasible}."""
         if builder not in ("withdrawal", "cagr_dd"):
             raise CoreError(f"a portfolio is built for withdrawal or cagr_dd, not {builder!r}")
         rel = self._release()
         conv = Convert(book, lambda b: settings_of(b, rel.rates))
-        held, ok, considered, extra = pick.build(conv, rel, builder, SEED, say or (lambda *a, **k: None), step or (lambda *a: None))
+        held, ok, considered, extra = pick.build(conv, rel, builder, SEED, say or (lambda *a, **k: None), step or (lambda *a: None), limits)
         return {"convert": converted_of(extra, conv), "builder": builder, "holdings": held, "feasible": ok, "considered": considered}
 
     def self_check(self, cases):

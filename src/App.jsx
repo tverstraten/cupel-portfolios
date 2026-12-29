@@ -1,9 +1,5 @@
-// The app's screens (OPPORTUNITY-PLAN-APPS.md B2-B5, B7, B8). Until its user has signed in there is one screen: Sign
-// in. Signed in, the app fetches its data by itself (at sign-in, and each time it starts), and there are four places:
-// Portfolio (the accounts, the strategies, what is held), Results (the book as entered, worked out by the core), Data
-// (the data in hand and the self-check) and Account (who is signed in; sign out); and how much goes in each strategy (Optimize, on Portfolio), unless a build
-// has it switched off. Every word comes from src/lib/strings.js by its key; every figure comes from the core, through
-// src/lib/core.js. What each thing on a screen means is its flyover (data-tip; src/Flyover.jsx, src/lib/tips.js).
+// Direct-access portfolio workspace. Calculations run in the local worker.
+import { Compare, Fold, Optimizer, SaveScenario, preference, remember, snapshot } from "./Workspace.jsx";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { makeApi } from "./lib/api.js";
 import { convertBook, exportBook, fitCollateral, fitToPools, fromPool, importBook, newBook, poolKey, poolTotals, renameAccount, setHolding, systemCountry, toPool } from "./lib/book.js";
@@ -28,8 +24,8 @@ async function apiFetch() {
   return (await import("@tauri-apps/plugin-http")).fetch;
 }
 
-const TABS = ["book", "results", "data", "account"];
-const NAV = { book: "nav.book", results: "nav.results", data: "nav.data", account: "nav.account" };
+const TABS = ["book", "strategies", "allocation", "results", "compare", "data", "account"];
+const NAV = { strategies: "nav.strategies", allocation: "nav.allocation", compare: "nav.compare", book: "nav.book", results: "nav.results", data: "nav.data", account: "nav.account" };
 // the account types that may convert Canadian dollars to US ones (core/cupel_core/convert.py ORDER)
 const MAY_CONVERT = ["RRSP", "LIF", "TFSA"];
 const TAKE_EVERY_MS = 1500;                 // how often the app asks whether its sign-in was approved
@@ -38,7 +34,10 @@ export default function App() {
   const [lang, setLang] = useState(systemLanguage());
   const t = useMemo(() => translator(lang), [lang]);
   const f = useMemo(() => formats(lang), [lang]);
+  const [scenarios, setScenarios] = useState([]);
+  const [definitions, setDefinitions] = useState(() => preference("definitions"));
   const [tab, setTab] = useState("book");
+  useEffect(() => { window.scrollTo(0, 0); }, [tab]);
   const [coreState, setCoreState] = useState({ status: "starting" });
   const [starting, setStarting] = useState({ step: "open" });    // what the splash says is being done: {step, done, total}
   const [settled, setSettled] = useState(false);         // the first fetch since the start or the sign-in has ended
@@ -180,6 +179,10 @@ export default function App() {
       if (p) { const prof = JSON.parse(p); if (token.current || prof.offline) setProfile(prof); }
       const kept = await s.readText("books/current.json");
       if (kept) setBookState(JSON.parse(kept));
+      try {
+        const saved = JSON.parse(await s.readText("books/scenarios.json") ?? "[]");
+        if (Array.isArray(saved)) setScenarios(saved);
+      } catch (e) { setNotice(String(e.message)); }
       setLoaded(true);
       setStarting({ step: "calculator" });
       core.current = startCore((x) => (typeof x === "string" ? setSaid((was) => [...was, x]) : setBusy((b) => b && { ...b, ...x })));
@@ -252,7 +255,7 @@ export default function App() {
   latest.current = bookText;
   // a strategy's variation carries its strategy's name, so it is named as one
   const names = useMemo(() => new Map(catalogue.map((r) => [r.run_id, r.is_anchor === false ? { ...r, name: t("cat.variation", { name: r.name, n: r.variation_id }) } : r])), [catalogue, t]);
-  const ccy = pools?.currency ?? (book.country === "US" ? "USD" : "CAD");
+  const ccy = book.country === "US" ? "USD" : "CAD";
 
   // what is said while the days are fetched, the first time a strategy is held
   const fetchDays = async (runs, work) => {
@@ -265,34 +268,88 @@ export default function App() {
     try {
       await fetchDays(book.holdings.map((h) => h.run), work);
       const value = await core.current.call("evaluate", { book });
-      setResult({ of: bookText, value });
+      work.check();
+      setResult({ ...(result?.of === bookText ? result : {}), error: null, of: bookText, value });
     } catch (e) {
       if (e.message !== "stopped") setResult({ of: bookText, error: String(e.message) });
     } finally { work.end(); }
   };
 
-  // Build it for me: the strategies and their weights chosen by the core, put in the portfolio and worked out. What it held
-  // before is kept until the next change, to put back.
-  const [built, setBuilt] = useState(null);              // {n, before: the holdings replaced, of: the book's text as built}
-  const build = async (builder) => {
-    const from = bookText, work = begin("build");
-    setNotice(null); setBuilt(null);
+  // Preview and undo both refer to an exact portfolio, including conversion settings.
+  const [preview, setPreview] = useState(null);
+  const [built, setBuilt] = useState(null);
+  useEffect(() => { setPreview(null); setBuilt(null); setResult(null); }, [release]);
+  const saving = useRef(false);
+  const persist = async (next, message = t("work.saved")) => {
+    if (saving.current) return false;
+    saving.current = true;
     try {
-      const parts = await candidatesOf(store.current, token.current ? api.current : null, release, given.current, (p) => work.step("data", p.done, p.total));
-      work.check();
-      if (parts.size) {
-        await core.current.addParts(parts);
-        for (const k of parts.keys()) given.current.add(k);
+      await store.current.writeText("books/scenarios.json", JSON.stringify(next));
+      setScenarios(next);
+      setNotice(message);
+      return true;
+    } catch (e) { setNotice(String(e.message)); return false; }
+    finally { saving.current = false; }
+  };
+  const saveScenario = (name, b, r) => {
+    if (!name || name === t("work.current") || scenarios.some(x => x.name === name)) {
+      setNotice(t("work.full"));
+      return false;
+    }
+    return persist([...scenarios, snapshot(crypto.randomUUID(), name, b, r)]);
+  };
+  const duplicate = x => {
+    let n = 2;
+    while (scenarios.some(y => y.name === x.name + " (" + n + ")")) n++;
+    persist([...scenarios, {...x, name:x.name + " (" + n + ")", id:crypto.randomUUID()}]);
+  };
+  const openCopy = x => {
+    setBook({...x.book, name:x.name});
+    setResult(null); setBuilt(null); setPreview(null); setNotice(null); setTab("allocation");
+  };
+  const restore = () => {
+    if (built?.of !== bookText) return;
+    setBook(built.before);
+    setResult(built.previousResult);
+    setBuilt(null);
+    setPreview(null);
+    setNotice(null);
+  };
+  const apply = () => {
+    if (busy || preview?.from !== bookText) return;
+    setBuilt({ before:book, previousResult:result?.of === bookText ? result : null, of:preview.result.of });
+    setBook(preview.book); setResult(preview.result); setPreview(null); setNotice(null);
+  };
+  const build = async (builder, all, limits, grade) => {
+    const from = bookText, work = begin(all ? "build" : "optimize");
+    setNotice(null); setPreview(null);
+    try {
+      let got;
+      if (all) {
+        const parts = await candidatesOf(store.current, token.current ? api.current : null, release, given.current, (p) => work.step("data", p.done, p.total));
+        work.check();
+        if (parts.size) {
+          await core.current.addParts(parts);
+          for (const k of parts.keys()) given.current.add(k);
+        }
+        got = await core.current.call("build", { book, builder, limits });
+      } else {
+        const runs = [...new Set(book.holdings.map(h => h.run))];
+        await fetchDays(runs, work);
+        got = await core.current.call("optimize", { book, builder, runs, starts:3, max_dd:limits.drawdown });
       }
-      const got = await core.current.call("build", { book, builder });
-      if (latest.current !== from) return setNotice(t("auto.changed"));
-      if (!got.feasible) return setNotice(t("auto.none"));
-      const next = { ...convertBook(book, got.convert), holdings: got.holdings, aim: builder }, of = JSON.stringify(next);
-      setBook(next);
-      setBuilt({ n: new Set(got.holdings.map((h) => h.run)).size, before: book, of });
-      await bring(release, got.holdings.map((h) => h.run), (p) => work.step("figures", p.done, p.total * 2));
       work.check();
-      setResult({ of, considered: got.considered, value: await core.current.call("evaluate", { book: next }) });
+      if (latest.current !== from) return setNotice(all ? t("auto.changed") : t("opt.changed"));
+      if (!got.feasible) return setNotice(all ? t("auto.none") : t("opt.infeasible"));
+      const next = { ...convertBook(book, got.convert), holdings:got.holdings, aim:builder };
+      await bring(release, next.holdings.map(h => h.run), (p) => work.step("figures", p.done, p.total * 2));
+      work.check();
+      const value = await core.current.call("evaluate", { book: next });
+      work.check();
+      if (latest.current !== from) return setNotice(t("auto.changed"));
+      if (value.ruined) return setNotice(t("res.ruined", {day:value.ruined_on}));
+      const search = { all, aim:builder, grade, cap:limits.cap, drawdown:limits.drawdown };
+      setPreview({ from, book:next, left_out:got.left_out, result:{of:JSON.stringify(next), considered:got.considered, search, value} });
     } catch (e) {
       if (e.message !== "stopped") setNotice(String(e.message));
     } finally { work.end(); }
@@ -318,7 +375,7 @@ export default function App() {
         <div className="brand"><span className="mark" aria-hidden="true">◒</span> {t("app.name")}</div>
         <nav>
           {profile && TABS.map((k) => (
-            <button key={k} className={tab === k ? "on" : ""} onClick={() => setTab(k)} data-testid={`tab-${k}`} data-tip={t(`tip.nav.${k}`)}>{t(NAV[k])}</button>
+            <button key={k} aria-current={tab === k ? "page" : undefined} className={tab === k ? "on" : ""} onClick={() => setTab(k)} data-testid={`tab-${k}`} data-tip={t(`tip.nav.${k}`)}>{t(NAV[k])}</button>
           ))}
         </nav>
         <label className="lang" data-tip={t("tip.lang")}>{t("lang.label")}{" "}
@@ -336,7 +393,7 @@ export default function App() {
           {data.status === "offline" && <>{release ? " · " : ""}{t("data.offlineShort")}</>}
         </span>}
       </p>
-      {notice && <p className="notice" data-testid="notice">{notice}</p>}
+      {notice && <p role="status" className="notice" data-testid="notice">{notice}</p>}
 
       <main>
         {loaded && !profile && <SignIn t={t} api={api} onSignedIn={signedIn}
@@ -345,13 +402,19 @@ export default function App() {
         {profile && tab === "data" && <Data t={t} release={release} data={data} check={check} sync={sync}
                                             busy={!!busy} selfCheck={async () => { const work = begin("check"); try { await selfCheck(release); } catch (e) { if (e.message !== "stopped") setNotice(String(e.message)); } finally { work.end(); } }} offline={profile?.offline}
                                             onOpenFolder={() => folderInput.current?.click()} />}
-        {profile && tab === "book" && <Book t={t} f={f} core={core} book={book} setBook={setBook} pools={pools} poolsError={poolsError}
-                                            catalogue={catalogue} names={names} ccy={ccy} release={release} setNotice={setNotice}
-                                            country={profile.country} build={build} busy={!!busy}
-                                            built={built?.of === bookText ? built : null} showResults={() => setTab("results")}
-                                            said={said} begin={begin} fetchDays={fetchDays} />}
-        {profile && tab === "results" && <Results t={t} f={f} book={book} pools={pools} names={names} result={result}
-                                                  stale={result && result.of !== bookText} evaluate={evaluate} busy={!!busy} ccy={ccy} />}
+        {profile && <Book {...{t,f,core,book,setBook,pools,poolsError,catalogue,names,ccy,release,setNotice,build,said,tab,setTab,apply,restore}}
+          country={profile.country} busy={!!busy} saveScenario={saveScenario}
+          preview={preview?.from === bookText ? preview : null} clear={() => setPreview(null)}
+          built={built?.of === bookText ? built : null} showResults={() => setTab("results")} />}
+        {profile && tab === "compare" && <Compare {...{t,f,names,duplicate}} busy={!!busy}
+          items={scenarios.filter(x => !profile.country || x.book.country === profile.country)}
+          current={result?.of === bookText && result.value?.curve && !result.value.ruined ? snapshot("current", t("work.current"), book, result) : null}
+          rename={(x,name) => {
+            if (!name || name === t("work.current") || scenarios.some(y => y.id !== x.id && y.name === name)) return setNotice(t("work.full"));
+            return persist(scenarios.map(y => y.id === x.id ? {...y,name} : y));
+          }} open={openCopy} remove={x => { persist(scenarios.filter(y => y.id !== x.id), t("work.removeDone")); }}/>}
+        {profile && tab === "results" && <Results {...{t,f,book,pools,names,result,evaluate,ccy,definitions,setDefinitions}} save={saveScenario}
+          stale={result && result.of !== bookText} busy={!!busy} />}
       </main>
       {shownWork && <Working t={t} work={shownWork} stop={busy && !["check", "folder"].includes(busy.task) ? stop : null} />}
       <Flyover />
@@ -478,9 +541,8 @@ function AccountName({ name, rename, ...rest }) {
 }
 
 // --- Portfolio: the accounts, what they may hold, the strategies, the weights (B4) -------------------------------
-function Book({ t, f, core, book, setBook, pools, poolsError, catalogue, names, ccy, release, setNotice, country, build, busy, built, showResults, said, begin, fetchDays }) {
+function Book({ t, f, core, book, setBook, pools, poolsError, catalogue, names, ccy, release, setNotice, country, build, busy, built, showResults, said, tab, setTab, preview, clear, apply, restore, saveScenario }) {
   const [types, setTypes] = useState([]);
-  const [aim, setAim] = useState("withdrawal");
   const file = useRef(null);
   useEffect(() => {
     if (release) core.current.call("account_types", { country: book.country }).then(setTypes).catch(() => setTypes([]));
@@ -515,69 +577,110 @@ function Book({ t, f, core, book, setBook, pools, poolsError, catalogue, names, 
     try { setBook(importBook(text)); setNotice(null); } catch (x) { setNotice(t(x.message)); }
   };
 
+  const exampleRuns = useMemo(() => catalogue.filter(r => r.sleeve === ccy && !r.shorts && r.is_anchor !== false).slice(0,3), [catalogue, ccy]);
+  const example = () => {
+    const type = inCanada ? "RRSP" : "IRA";
+    const runs = exampleRuns;
+    setBook({...newBook(book.country), name:t("work.exampleName"), accounts:[{name:type, type, balance:100000, usd:0}],
+      holdings:runs.map(r => ({run:r.run_id, lever:false, sleeve:ccy, weight:1/runs.length}))});
+    setTab("allocation");
+  };
+  const allocated = book.holdings.reduce((sum,h) => sum+h.weight,0);
   return (
-    <section>
-      <h2 data-tip={t("tip.book")}>{t("book.title")}</h2>
-      <div className="row">
-        <label data-tip={t("tip.book.name")}>{t("book.name")}<input value={book.name} onChange={(e) => setBook({ ...book, name: e.target.value })} data-testid="book-name" /></label>
-        <label data-tip={t("tip.book.country")}>{t("book.country")}
-          <select value={book.country} onChange={(e) => setBook({ ...newBook(e.target.value), name: book.name })} data-testid="book-country">
-            {/* a registered user's portfolios are their own country's (B9); before registration either may be tried */}
-            {(country ? [country] : ["CA", "US"]).map((c) => <option key={c} value={c}>{t(`country.${c}`)}</option>)}
-          </select></label>
-        <button data-tip={t("tip.book.export")} onClick={save} data-testid="book-export">{t("book.export")}</button>
-        <button data-tip={t("tip.book.import")} onClick={() => file.current.click()} data-testid="book-import">{t("book.import")}</button>
-        <input ref={file} type="file" accept=".json,application/json" hidden onChange={open} data-testid="book-file" />
-        <button data-tip={t("tip.book.new")} onClick={() => setBook(newBook(book.country))}>{t("book.new")}</button>
+    <>
+      <div className="workspace" hidden={["data","account"].includes(tab)}>
+        <div className="row tools">
+          <label data-tip={t("tip.book.name")}>{t("book.name")}<input value={book.name} onChange={(e) => setBook({ ...book, name: e.target.value })} data-testid="book-name" /></label>
+          <label data-tip={t("tip.book.country")}>{t("book.country")}
+            <select value={book.country} onChange={(e) => setBook({ ...newBook(e.target.value), name: book.name })} data-testid="book-country">
+              {/* a registered user's portfolios are their own country's (B9); before registration either may be tried */}
+              {(country ? [country] : ["CA", "US"]).map((c) => <option key={c} value={c}>{t(`country.${c}`)}</option>)}
+            </select></label>
+          <button data-tip={t("tip.book.export")} onClick={save} data-testid="book-export">{t("book.export")}</button>
+          <button data-tip={t("tip.book.import")} onClick={() => file.current.click()} data-testid="book-import">{t("book.import")}</button>
+          <input ref={file} type="file" accept=".json,application/json" hidden onChange={open} data-testid="book-file" />
+          <button data-tip={t("tip.book.new")} onClick={() => { setBook(newBook(book.country)); setTab("book"); }}>{t("book.new")}</button>
       </div>
-
-      <h3 data-tip={t("tip.accounts")}>{t("book.accounts")}</h3>
-      <p className="mute">{t(`book.accounts.intro.${book.country}`)}</p>
-      <Sorted testid="accounts" rows={book.accounts} cols={[
-        { key: "name", label: t("acct.name"), tip: t("tip.acct.name"), of: (a) => a.name },
-        { key: "type", label: t("acct.type"), tip: t("tip.acct.type"), of: (a) => (types.some((x) => x.type === a.type) ? t(`type.${a.type}`) : null) },
-        { key: "balance", label: t("acct.balance", { ccy }), tip: t("tip.acct.balance"), of: (a) => a.balance },
-        inCanada && { key: "usd", label: t("acct.usd", { ccy }), tip: t("tip.acct.usd"), of: (a) => a.usd ?? 0 },
-        inCanada && { key: "may", label: t("acct.may"), tip: t("tip.acct.may"), of: (a) => (MAY_CONVERT.includes(a.type) ? Number(a.may_convert !== false) : null) },
-        inCanada && { key: "convert", label: t("acct.convert", { ccy }), tip: t("tip.acct.convert"), of: (a) => (convertible[a.name] > 0 ? a.convert ?? 0 : null) },
-        mayBorrow && { key: "collateral", label: t("acct.collateral"), tip: t("tip.acct.collateral"), of: (a) => Number(book.collateral.includes(a.name)) },
-        { key: "remove" }]}>
-          {(a, i) => (
-            <tr key={i}>
-              <td><AccountName name={a.name} rename={(n) => setBook(renameAccount(book, i, n))} data-testid={`acct-name-${i}`} /></td>
-              <td><select value={a.type} onChange={(e) => acct(i, { type: e.target.value })} data-testid={`acct-type-${i}`}>
-                {types.map((x) => <option key={x.type} value={x.type} title={x.note}>{t(`type.${x.type}`)}</option>)}</select></td>
-              <td><input type="number" min="0" value={a.balance} onChange={(e) => acct(i, { balance: Number(e.target.value) })} data-testid={`acct-balance-${i}`} /></td>
-              {book.country === "CA" && <td><input type="number" min="0" value={a.usd ?? 0} onChange={(e) => acct(i, { usd: Number(e.target.value) })} data-testid={`acct-usd-${i}`} /></td>}
-              {book.country === "CA" && <td>{MAY_CONVERT.includes(a.type) && <input type="checkbox" checked={a.may_convert !== false} onChange={(e) => acct(i, { may_convert: e.target.checked })} data-testid={`acct-may-${i}`} />}</td>}
-              {book.country === "CA" && <td>{convertible[a.name] > 0 && <input type="number" min="0" max={convertible[a.name]} value={a.convert ?? 0}
-                onChange={(e) => acct(i, { convert: Math.min(Math.max(0, Number(e.target.value)), convertible[a.name]) })} data-testid={`acct-convert-${i}`} />}</td>}
-              {mayBorrow && <td><input type="checkbox" checked={book.collateral.includes(a.name)} onChange={(e) => collateral(a.name, e.target.checked)} data-testid={`acct-collateral-${i}`} /></td>}
-              <td><button data-tip={t("tip.acct.remove")} onClick={() => dropAcct(i)}>{t("acct.remove")}</button></td>
-            </tr>
-          )}
-      </Sorted>
-      <Btn tip={t("tip.acct.add")} onClick={addAcct} disabled={!types.length} data-testid="acct-add">{t("acct.add")}</Btn>
-
-      <div className="row settings">
-        {mayBorrow && <label data-tip={t("tip.book.buyingPower")}>{t("book.buyingPower", { ccy })}<input type="number" min="0" value={book.buying_power} onChange={(e) => setBook({ ...book, buying_power: Number(e.target.value) })} data-testid="book-buying-power" /></label>}
-        {mayBorrow && <label data-tip={t("tip.book.margin")}>{t("book.margin")}
+        <div className="summary" data-tip={t("tip.book")}>
+          <strong>{f.money(pools?.capital ?? 0)} {ccy}</strong>
+          <span>{t("work.summary",{accounts:book.accounts.length,runs:new Set(book.holdings.map(h => h.run)).size,share:f.pct(allocated,1)})}</span>
+        </div>
+      </div>
+      <section hidden={tab !== "book"}>
+        <h2 data-tip={t("tip.accounts")}>{t("book.accounts")}</h2>
+        {book.accounts.length > 0 && <div className="wide">
+          <Sorted testid="accounts" rows={book.accounts} cols={[
+            { key: "name", label: t("acct.name"), tip: t("tip.acct.name"), of: (a) => a.name },
+            { key: "type", label: t("acct.type"), tip: t("tip.acct.type"), of: (a) => (types.some((x) => x.type === a.type) ? t(`type.${a.type}`) : null) },
+            { key: "balance", label: t("acct.balance", { ccy }), tip: t("tip.acct.balance"), of: (a) => a.balance },
+            { key: "remove" }]}>
+              {(a, i) => (
+                <tr key={i}>
+                  <td><AccountName name={a.name} rename={(n) => setBook(renameAccount(book, i, n))} data-testid={`acct-name-${i}`} /></td>
+                  <td><select value={a.type} onChange={(e) => acct(i, { type: e.target.value })} data-testid={`acct-type-${i}`}>
+                    {types.map((x) => <option key={x.type} value={x.type} title={x.note}>{t(`type.${x.type}`)}</option>)}</select></td>
+                  <td><input type="number" min="0" value={a.balance} onChange={(e) => acct(i, { balance: Number(e.target.value) })} data-testid={`acct-balance-${i}`} /></td>
+                  <td><button data-tip={t("tip.acct.remove")} onClick={() => dropAcct(i)}>{t("acct.remove")}</button></td>
+                </tr>
+              )}
+          </Sorted>
+        </div>}
+        <div className="row">
+          <Btn tip={t("tip.acct.add")} onClick={addAcct} disabled={!types.length} data-testid="acct-add">{t("acct.add")}</Btn>
+          {!book.accounts.length && <>
+            <button className="secondary" data-tip={t("tip.nav.strategies")} onClick={() => setTab("strategies")}>{t("work.explore")}</button>
+            <button className="secondary" data-tip={t("work.exampleTip")} disabled={!exampleRuns.length} onClick={example} data-testid="example">{t("work.example")}</button>
+          </>}
+        </div>
+        <p className="mute">{t(`book.accounts.intro.${book.country}`)}</p>
+        {inCanada && <Fold id="fx" title={t("work.fx") + (converting.length ? " · "+f.money(converting.reduce((sum,a) => sum+a.convert,0))+" CAD" : "")}>
+          <div className="row">
+            <label data-tip={t("tip.book.convertFee")}>{t("book.convertFee")}<input type="number" min="0" max="10" step="0.1" value={Math.round((book.convert_fee ?? 0) * 10000) / 100} onChange={(e) => setBook({ ...book, convert_fee: Math.min(Math.max(0, Number(e.target.value)), 10) / 100 })} data-testid="book-convert-fee" /></label>
+          </div>
+          <div className="wide"><table><thead><tr>
+            <th data-tip={t("tip.acct.name")}>{t("acct.name")}</th><th data-tip={t("tip.acct.usd")}>{t("acct.usd",{ccy})}</th>
+            <th data-tip={t("tip.acct.may")}>{t("acct.may")}</th><th data-tip={t("tip.acct.convert")}>{t("acct.convert",{ccy})}</th>
+          </tr></thead><tbody>{book.accounts.map((a,i) => <tr key={i}><td>{a.name}</td>
+              <td><input type="number" min="0" value={a.usd ?? 0} onChange={(e) => acct(i, { usd: Number(e.target.value) })} data-testid={`acct-usd-${i}`} /></td>
+              <td>{MAY_CONVERT.includes(a.type) && <input type="checkbox" checked={a.may_convert !== false} onChange={(e) => acct(i, { may_convert: e.target.checked })} data-testid={`acct-may-${i}`} />}</td>
+              <td>{convertible[a.name] > 0 && <input type="number" min="0" max={convertible[a.name]} value={a.convert ?? 0}
+                onChange={(e) => acct(i, { convert: Math.min(Math.max(0, Number(e.target.value)), convertible[a.name]) })} data-testid={`acct-convert-${i}`} />}</td>
+          </tr>)}</tbody></table></div>
+        </Fold>}
+        {mayBorrow && <Fold id="margin" title={t("book.margin")+" · "+(book.margin === "on" ? t("margin.on") : t("margin.off"))}>
+          <div className="row">
+            <label data-tip={t("tip.book.buyingPower")}>{t("book.buyingPower", { ccy })}<input type="number" min="0" value={book.buying_power} onChange={(e) => setBook({ ...book, buying_power: Number(e.target.value) })} data-testid="book-buying-power" /></label>
+            <label data-tip={t("tip.book.margin")}>{t("book.margin")}
           <select value={book.margin} onChange={(e) => setBook({ ...book, margin: e.target.value })} data-testid="book-margin">
-            <option value="off">{t("margin.off")}</option><option value="on">{t("margin.on")}</option></select></label>}
-        {book.country === "CA" && <label data-tip={t("tip.book.convertFee")}>{t("book.convertFee")}<input type="number" min="0" max="10" step="0.1" value={Math.round((book.convert_fee ?? 0) * 10000) / 100} onChange={(e) => setBook({ ...book, convert_fee: Math.min(Math.max(0, Number(e.target.value)), 10) / 100 })} data-testid="book-convert-fee" /></label>}
-        <label data-tip={t("tip.book.rebalance")}>{t("book.rebalance")}
-          <select value={book.rebalance} onChange={(e) => setBook({ ...book, rebalance: e.target.value })}>
-            {["M", "Q", "Y", "none"].map((r) => <option key={r} value={r}>{t(`rebalance.${r}`)}</option>)}</select></label>
-        <label data-tip={t("tip.book.years")}>{t("book.years")}<input type="number" min="1" max="60" value={book.years} onChange={(e) => setBook({ ...book, years: Number(e.target.value) })} /></label>
-        <label data-tip={t("tip.book.ruin")}>{t("book.ruin")}<input type="number" min="0" max="50" step="0.5" value={book.ruin * 100} onChange={(e) => setBook({ ...book, ruin: Number(e.target.value) / 100 })} /></label>
-        <label data-tip={t("tip.book.inflation")}>{t("book.inflation")}<input type="number" min="0" max="20" step="0.5" value={book.inflation * 100} onChange={(e) => setBook({ ...book, inflation: Number(e.target.value) / 100 })} /></label>
-      </div>
-
-      <Taxes t={t} core={core} book={book} setBook={setBook} />
-
-      {poolsError && <p className="bad" data-testid="pools-error">{poolsError}</p>}
-      {pools && (
-        <>
+            <option value="off">{t("margin.off")}</option><option value="on">{t("margin.on")}</option></select></label>
+          </div>
+          <table><thead><tr><th data-tip={t("tip.acct.name")}>{t("acct.name")}</th><th data-tip={t("tip.acct.collateral")}>{t("acct.collateral")}</th></tr></thead>
+            <tbody>{book.accounts.map((a,i) => <tr key={i}><td>{a.name}</td>
+              <td><input type="checkbox" checked={book.collateral.includes(a.name)} onChange={(e) => collateral(a.name, e.target.checked)} data-testid={`acct-collateral-${i}`} /></td>
+            </tr>)}</tbody></table>
+        </Fold>}
+        <Fold id="tax" title={t("tax.title")+" · "+(Object.keys(book.tax ?? {}).length ? t("work.custom") : t("work.taxes"))}><Taxes t={t} core={core} book={book} setBook={setBook}/></Fold>
+        <Fold id="withdraw" title={t("work.withdraw")+" · "+t("work.years",{n:book.years})}><div className="row settings">
+          <label data-tip={t("tip.book.years")}>{t("book.years")}<input type="number" min="1" max="60" value={book.years} onChange={(e) => setBook({ ...book, years: Number(e.target.value) })} /></label>
+          <label data-tip={t("tip.book.ruin")}>{t("book.ruin")}<input type="number" min="0" max="50" step="0.5" value={book.ruin * 100} onChange={(e) => setBook({ ...book, ruin: Number(e.target.value) / 100 })} /></label>
+          <label data-tip={t("tip.book.inflation")}>{t("book.inflation")}<input type="number" min="0" max="20" step="0.5" value={book.inflation * 100} onChange={(e) => setBook({ ...book, inflation: Number(e.target.value) / 100 })} /></label>
+        </div></Fold>
+        <Fold id="rebalance" title={t("book.rebalance")+" · "+(["M","Q","Y","none"].includes(book.rebalance) ? t(`rebalance.${book.rebalance}`) : "—")}><div className="row">
+          <label data-tip={t("tip.book.rebalance")}>{t("book.rebalance")}
+            <select value={book.rebalance} onChange={(e) => setBook({ ...book, rebalance: e.target.value })}>
+              {["M", "Q", "Y", "none"].map((r) => <option key={r} value={r}>{t(`rebalance.${r}`)}</option>)}</select></label>
+        </div></Fold>
+      </section>
+      {poolsError && ["book","allocation","strategies"].includes(tab) && <p className="bad" data-testid="pools-error">{poolsError}</p>}
+      <section hidden={tab !== "strategies"}>
+        {converting.length > 0 && <p className="label">{t("work.shift")}</p>}
+        {!pools && <p>{t("work.need")} <button data-tip={t("tip.nav.book")} onClick={() => setTab("book")}>{t("nav.book")}</button></p>}
+        {release && <Strategies {...{t,f,core,book,setBook,catalogue,release,setNotice}} pools={pools ?? {pools:[]}}/>}
+      </section>
+      <section hidden={tab !== "allocation"}>
+        <h2 data-tip={t("tip.book")}>{t("book.title")} · {t("nav.allocation")}</h2>
+        {!pools && <p>{t("work.need")} <button data-tip={t("tip.nav.book")} onClick={() => setTab("book")}>{t("nav.book")}</button></p>}
+        {pools && <>
           <h3 data-tip={t("tip.pools")}>{t("book.pools")}</h3>
           <p className="mute" data-testid="capital">{t("pool.capital", { amount: f.money(pools.capital), ccy })}</p>
           <ul data-testid="pools">
@@ -585,32 +688,24 @@ function Book({ t, f, core, book, setBook, pools, poolsError, catalogue, names, 
           </ul>
 
           {converting.length > 0 && <p className="notice" data-testid="convert-todo">{t("book.convertTodo", { list: converting.map((a) => t("book.convertOne", { amount: f.money(a.convert), ccy, name: a.name })).join(", ") })}</p>}
-
-          {OPTIMIZER && (
-            <div data-testid="auto">
-              <h3 data-tip={t("tip.auto")}>{t("auto.title")}</h3>
-              <p className="mute">{t("auto.intro")}</p>
-              <div className="row">
-                <label data-tip={t("tip.auto.aim")}>{t("opt.builder")}
-                  <select value={aim} onChange={(e) => setAim(e.target.value)} data-testid="auto-aim">
-                    {["withdrawal", "cagr_dd"].map((b) => <option key={b} value={b}>{t(`auto.aim.${b}`)}</option>)}</select></label>
-                <Btn tip={t("tip.auto.build")} onClick={() => build(aim)} disabled={busy} data-testid="auto-build">{t("auto.build")}</Btn>
-              </div>
-              {built && <p className="notice" data-testid="auto-built">{t("auto.built", { n: built.n })}{" "}
+          {OPTIMIZER && <Optimizer {...{t,f,book,catalogue,names,busy,preview,clear,apply,said}} run={build} save={saveScenario}/>}
+          {built && <div className="row">
                 <button data-tip={t("tip.auto.results")} onClick={showResults} data-testid="auto-results">{t("auto.results")}</button>{" "}
-                {built.before.holdings.length > 0 && <button data-tip={t("tip.auto.undo")} onClick={() => setBook(built.before)} data-testid="auto-undo">{t("auto.undo")}</button>}</p>}
-            </div>
-          )}
-
+            <button data-tip={t("tip.auto.undo")} onClick={restore} disabled={busy} data-testid="auto-undo">{t("auto.undo")}</button>
+          </div>}
+          <button className="secondary" data-tip={t("tip.nav.strategies")} onClick={() => setTab("strategies")}>{t("work.explore")}</button>
           <h3 data-tip={t("tip.holdings")}>{t("book.holdings")}</h3>
           {!book.holdings.length ? <p className="mute">{t("book.holdings.none")}</p> : (
             <Sorted testid="holdings" rows={book.holdings} cols={[
               { key: "name", label: t("hold.strategy"), tip: t("tip.hold.strategy"), of: (h) => String(names.get(h.run)?.name ?? h.run) },
               { key: "pool", label: t("hold.pool"), tip: t("tip.hold.pool"), of: (h) => poolOf(h)?.label },
+              { key:"whole", n:true, tip:t("tip.strat.weight"), label:t("work.total"), of:h => h.weight },
+              { key:"amount", n:true, tip:t("tip.strat.amount"), label:t("work.amount",{ccy}), of:h => h.weight*pools.capital },
               { key: "weight", label: t("hold.weight"), tip: t("tip.hold.weight"), of: (h) => toPool(h, pools) }, { key: "remove" }]}>
                 {(h) => (
                     <tr key={`${h.run}-${poolKey(h)}`}>
                       <td>{names.get(h.run)?.name ?? h.run}</td><td>{poolOf(h)?.label}</td>
+                      <td className="n">{f.pct(h.weight)}</td><td className="n">{f.money(h.weight*pools.capital)}</td>
                       <td><input type="number" min="0" step="1" value={Math.round(toPool(h, pools) * 10000) / 100}
                                  onChange={(e) => setBook(setHolding(book, h.run, h.sleeve, h.lever, fromPool(Number(e.target.value) / 100, h.sleeve, h.lever, pools)))}
                                  data-testid={`weight-${h.run}-${h.sleeve}-${h.lever ? 1 : 0}`} /></td>
@@ -626,14 +721,9 @@ function Book({ t, f, core, book, setBook, pools, poolsError, catalogue, names, 
                 {x < 1 - 1e-9 ? ` (${t("hold.cash")})` : x > 1 + 1e-9 && !p.lever ? ` (${t("hold.over")})` : ""}</li>;
             })}
           </ul>
-
-          {OPTIMIZER && new Set(book.holdings.map((h) => h.run)).size > 1
-            && <Optimize t={t} f={f} core={core} book={book} setBook={setBook} names={names} pools={pools} said={said} busy={busy} begin={begin} fetchDays={fetchDays} />}
-
-          <Strategies t={t} f={f} core={core} book={book} setBook={setBook} pools={pools} catalogue={catalogue} release={release} setNotice={setNotice} />
-        </>
-      )}
-    </section>
+        </>}
+      </section>
+    </>
   );
 }
 
@@ -698,24 +788,34 @@ function AfterTax({ t, f, r, ccy }) {
 }
 
 // --- Results: the book as entered, worked out (B4) ---------------------------------------------------------------
-function Results({ t, f, book, pools, names, result, stale, evaluate, busy, ccy }) {
+function Results({ save, definitions, setDefinitions, t, f, book, pools, names, result, stale, evaluate, busy, ccy }) {
   const considered = !stale && result?.considered;            // what the app chose this portfolio from, when it did
   const can = pools && book.holdings.length > 0;
-  const r = result?.value, forIncome = result && JSON.parse(result.of).aim === "withdrawal";
+  const r = !stale && result?.value, forIncome = result && JSON.parse(result.of).aim === "withdrawal";
   return (
     <section>
       <h2 data-tip={t("tip.res")}>{t("res.title")}</h2>
       <Btn tip={t("tip.res.evaluate")} onClick={evaluate} disabled={!can || busy} data-testid="evaluate">{t("res.evaluate")}</Btn>
+      <label className="definitions" data-tip={t("work.definitionTip")}><input type="checkbox" checked={definitions} onChange={e => { remember("definitions",e.target.checked); setDefinitions(e.target.checked); }}/>{t("work.defs")}</label>
       {!can && <p className="mute">{t("res.need")}</p>}
-      {result?.error && <p className="bad" data-testid="result-error">{result.error}</p>}
+      {!stale && result?.error && <p className="bad" data-testid="result-error">{result.error}</p>}
       {stale && <p className="notice">{t("res.stale")}</p>}
       {r && (
-        <div data-testid="result">
+        <div data-testid="result" className={definitions ? "defined" : ""}>
+          <h3 data-tip={t("work.risk")}>{t("work.research")}</h3>
           <p className="mute">{t("res.asOf", { asOf: r.as_of, first: r.first_day, last: r.last_day, days: r.days })}</p>
           {r.joins?.some((j) => !j.simulated_from) && <p className="mute" data-testid="joins">{t("res.joins", { list: r.joins.filter((j) => !j.simulated_from).map((j) => `${j.name} ${j.tradable_from}`).join(", ") })}</p>}
           {r.joins?.some((j) => j.simulated_from) && <p className="mute" data-testid="simulated">{t("res.simulated", { list: r.joins.filter((j) => j.simulated_from).map((j) => `${j.name} ${j.simulated_from} – ${j.tradable_from}`).join(", ") })}</p>}
           <p className="label">{t("res.label.hindsight")}</p>
           <p className="label">{t("res.label.scaling")}</p>
+              {considered && (
+                <>
+                  <h3 data-tip={t("tip.res.passed")}>{t("res.passed")}</h3>
+                  <p data-testid="passed">{t("res.passed.text", { n: considered.candidates, held: r.strategies.length })}{" "}
+                    {considered.overfitting != null && t("res.passed.overfitting", { pct: f.pct(considered.overfitting, 0) })}</p>
+                </>
+              )}
+          {considered && <p className="label">{t("work.risk")}</p>}
           {r.ruined ? <p className="bad" data-testid="ruined">{t("res.ruined", { day: r.ruined_on })}</p> : (
             <>
               <div className="tiles">
@@ -725,44 +825,60 @@ function Results({ t, f, book, pools, names, result, stale, evaluate, busy, ccy 
                     {r.after_tax?.withdrawal_amount != null && <div data-testid="fig-annual-tax">{t("res.annual.tax", { amount: f.money(r.after_tax.withdrawal_amount), ccy })}</div>}</>} />}
                 {r.withdrawal != null && !forIncome && <Tile tip={t("tip.res.withdrawal")} label={t("res.withdrawal")} value={f.pct(r.withdrawal)} testid="fig-withdrawal" raw={r.withdrawal}
                   sub={t("res.withdrawal.sub", { amount: f.money(r.withdrawal_amount), ccy, inflation: f.pct(r.monte_carlo.inflation, 1), years: r.monte_carlo.years, ruin: f.pct(r.monte_carlo.ruin, 0) })} />}
-                {r.withdrawal != null && <Tile tip={t("tip.res.withdrawalFlat")} label={t("res.withdrawalFlat")} value={f.pct(r.withdrawal_flat)} />}
                 <Tile tip={t("tip.res.cagr")} label={t("res.cagr")} value={f.pct(r.cagr)} testid="fig-cagr" raw={r.cagr}
                   sub={t("res.cagr.sub", { from: r.figures.first, to: r.figures.last, years: f.num(r.figures.years, 1) })} />
-                <Tile tip={t("tip.res.sortino")} label={t("res.sortino")} value={f.num(r.sortino, 3)} sub={t("res.sortino.sub")} testid="fig-sortino" raw={r.sortino} />
                 <Tile tip={t("tip.res.drawdown")} label={t("res.drawdown")} value={f.pct(r.max_drawdown)} testid="fig-drawdown" raw={r.max_drawdown}
                   sub={`${t("res.drawdown.sub", { from: r.figures.max_dd_peak, to: r.figures.max_dd_trough })}, ${r.figures.max_dd_recovered ? t("res.recovered", { day: r.figures.max_dd_recovered }) : t("res.notRecovered")}`} />
-                <Tile tip={t("tip.res.total")} label={t("res.total")} value={f.pct(r.figures.total_return)} testid="fig-total" raw={r.figures.total_return}
-                  sub={t("res.total.sub", { from: f.money(r.curve.equity[0]), to: f.money(r.final), ccy })} />
-                <Tile tip={t("tip.res.sharpe")} label={t("res.sharpe")} value={f.num(r.figures.sharpe, 3)} sub={t("res.sharpe.sub")} testid="fig-sharpe" raw={r.figures.sharpe} />
-                <Tile tip={t("tip.res.volatility")} label={t("res.volatility")} value={f.pct(r.figures.volatility)} sub={t("res.volatility.sub")} testid="fig-volatility" raw={r.figures.volatility} />
-                <Tile tip={t("tip.res.calmar")} label={t("res.calmar")} value={f.num(r.figures.calmar, 3)} sub={t("res.calmar.sub")} testid="fig-calmar" raw={r.figures.calmar} />
                 <Tile tip={t("tip.res.underWater")} label={t("res.underWater")} value={t("res.days", { days: f.num(r.figures.under_days, 0) })} testid="fig-under" raw={r.figures.under_days}
                   sub={`${t("res.drawdown.sub", { from: r.figures.under_from, to: r.figures.under_to })}${r.figures.still_under ? `, ${t("res.stillUnder")}` : ""}`} />
-                <Tile tip={t("tip.res.best")} label={t("res.best")} value={f.pct(r.figures.best_year_return)} sub={r.figures.best_year} testid="fig-best" raw={r.figures.best_year_return} />
-                <Tile tip={t("tip.res.worst")} label={t("res.worst")} value={f.pct(r.figures.worst_year_return)} sub={r.figures.worst_year} testid="fig-worst" raw={r.figures.worst_year_return} />
-                <Tile tip={t("tip.res.months")} label={t("res.months")} value={f.pct(r.figures.positive_months)} sub={t("res.months.sub", { n: r.figures.months })} testid="fig-months" raw={r.figures.positive_months} />
-                <Tile tip={t("tip.res.final")} label={t("res.final")} value={`${f.money(r.final)} ${ccy}`} />
               </div>
               <p className="mute" data-testid="invested">{t("res.invested", { amount: f.money(r.invested), total: f.money(r.curve.equity[0]), ccy })}
                 {r.borrowed > 0.5 ? ` ${t("res.borrowed", { amount: f.money(r.borrowed), ccy })}` : ""}</p>
-              <AfterTax t={t} f={f} r={r} ccy={ccy} />
+              <SaveScenario {...{t,save,book,result}}/>
               <h3 data-tip={t("tip.res.breaks")}>{t("res.breaks")}</h3>
               {r.breaks.length ? <ul className="bad" data-testid="breaks">{r.breaks.map((b, i) => <li key={i}>{b.what}</li>)}</ul>
                                : <p className="good" data-testid="no-breaks">{t("res.breaks.none")}</p>}
               {Object.entries(r.cash).map(([label, share]) => <p key={label} className="mute" data-testid="cash">{t("res.cash", { label, pct: f.pct(share, 1) })}</p>)}
               <h3 data-tip={t("tip.res.curve")}>{t("res.curve", { ccy })}</h3>
               <Line days={r.curve.days} values={r.curve.equity} format={f.money} log />
+              <Fold id="performance" title={t("work.details")}>
+                <div className="tiles">
+                {r.withdrawal != null && <Tile tip={t("tip.res.withdrawalFlat")} label={t("res.withdrawalFlat")} value={f.pct(r.withdrawal_flat)} />}
+                <Tile tip={t("tip.res.sortino")} label={t("res.sortino")} value={f.num(r.sortino, 3)} sub={t("res.sortino.sub")} testid="fig-sortino" raw={r.sortino} />
+                <Tile tip={t("tip.res.total")} label={t("res.total")} value={f.pct(r.figures.total_return)} testid="fig-total" raw={r.figures.total_return}
+                  sub={t("res.total.sub", { from: f.money(r.curve.equity[0]), to: f.money(r.final), ccy })} />
+                <Tile tip={t("tip.res.sharpe")} label={t("res.sharpe")} value={f.num(r.figures.sharpe, 3)} sub={t("res.sharpe.sub")} testid="fig-sharpe" raw={r.figures.sharpe} />
+                <Tile tip={t("tip.res.volatility")} label={t("res.volatility")} value={f.pct(r.figures.volatility)} sub={t("res.volatility.sub")} testid="fig-volatility" raw={r.figures.volatility} />
+                <Tile tip={t("tip.res.calmar")} label={t("res.calmar")} value={f.num(r.figures.calmar, 3)} sub={t("res.calmar.sub")} testid="fig-calmar" raw={r.figures.calmar} />
+                <Tile tip={t("tip.res.best")} label={t("res.best")} value={f.pct(r.figures.best_year_return)} sub={r.figures.best_year} testid="fig-best" raw={r.figures.best_year_return} />
+                <Tile tip={t("tip.res.worst")} label={t("res.worst")} value={f.pct(r.figures.worst_year_return)} sub={r.figures.worst_year} testid="fig-worst" raw={r.figures.worst_year_return} />
+                <Tile tip={t("tip.res.months")} label={t("res.months")} value={f.pct(r.figures.positive_months)} sub={t("res.months.sub", { n: r.figures.months })} testid="fig-months" raw={r.figures.positive_months} />
+                <Tile tip={t("tip.res.final")} label={t("res.final")} value={`${f.money(r.final)} ${ccy}`} />
+              </div>
               <h3 data-tip={t("tip.res.falls")}>{t("res.falls")}</h3>
               <Line days={r.curve.days} values={falls(r.curve.equity)} format={(v) => f.pct(v, 1)} testid="falls" />
               <Tradable t={t} f={f} r={r} />
-              {r.monte_carlo && (
-                <>
-                  <h3 data-tip={t("tip.res.fan")}>{t("res.fan", { ccy })}</h3>
+              </Fold>
+              <Fold id="afterTax" title={t("tax.after")}>
+              <AfterTax t={t} f={f} r={r} ccy={ccy} />
+              </Fold>
+              {r.monte_carlo && <Fold id="simulation" title={<span data-tip={t("tip.res.fan")}>{t("res.fan",{ccy})}</span>}>
                   <FutureTiles t={t} f={f} mc={r.monte_carlo} ccy={ccy} />
                   <Fan fan={r.monte_carlo.fan} format={f.money} />
                   <p className="mute">{t("res.fan.note", { paths: f.money(r.monte_carlo.paths) })}</p>
-                </>
-              )}
+              </Fold>}
+              {r.correlations?.length > 1 && <Fold id="correlations" title={t("work.corr")}>
+                <p className="mute">{t("work.corrNote")}</p>
+                <div className="wide"><table data-tip={t("work.corrNote")}>
+                  <thead><tr><th>{t("hold.strategy")}</th>{r.strategies.map((x,i) => <th key={x.run} className="n" data-tip={x.name}>{i+1}</th>)}</tr></thead>
+                  <tbody>{r.correlations.map((row,i) => <tr key={i}>
+                    <td>{i+1} · {r.strategies[i].name} ({r.strategies[i].sleeve})</td>
+                    {row.map((v,j) => <td key={j} className="n" data-tip={r.strategies[j].name}
+                      style={{backgroundColor:v == null ? undefined : "rgba(" + (v < 0 ? "195,105,34," : "36,136,127,") + Math.abs(v)*0.25 + ")"}}>{f.num(v)}</td>)}
+                  </tr>)}</tbody>
+                </table></div>
+              </Fold>}
+              <Fold id="strategies" title={t("strat.title")}>
               <StrategyFigures t={t} f={f} rows={r.strategies} ccy={ccy} />
               {r.holdings && <Contribution t={t} f={f} rows={r.strategies} ccy={ccy} total={r.curve.equity[0]} />}
               {r.holdings && (
@@ -781,13 +897,7 @@ function Results({ t, f, book, pools, names, result, stale, evaluate, busy, ccy 
                   </Sorted>
                 </>
               )}
-              {considered && (
-                <>
-                  <h3 data-tip={t("tip.res.passed")}>{t("res.passed")}</h3>
-                  <p data-testid="passed">{t("res.passed.text", { n: considered.candidates, held: r.strategies.length })}{" "}
-                    {considered.overfitting != null && t("res.passed.overfitting", { pct: f.pct(considered.overfitting, 0) })}</p>
-                </>
-              )}
+              </Fold>
             </>
           )}
         </div>
@@ -889,60 +999,4 @@ function Contribution({ t, f, rows, ccy, total }) {
 
 function Tile({ tip, label, value, sub, testid, raw, main }) {
   return <div className={main ? "tile main" : "tile"} data-tip={tip} data-testid={testid} data-raw={raw}><div className="tl">{label}</div><div className="tv">{value}</div>{sub && <div className="ts">{sub}</div>}</div>;
-}
-
-// --- Optimize (B5), under the strategies held, on the Portfolio screen: only in a build that has it switched on (src/lib/flags.js) -----------------------------------
-function Optimize({ t, f, core, book, setBook, names, pools, said, busy, begin, fetchDays }) {
-  const [builder, setBuilder] = useState("withdrawal"), [maxdd, setMaxdd] = useState(25), [found, setFound] = useState(null), [error, setError] = useState(null);
-  const [running, setRunning] = useState(false);
-  const runs = [...new Set(book.holdings.map((h) => h.run))];
-  // what was found is for the portfolio as it was: any change to it takes the answer away
-  const text = JSON.stringify(book), now = useRef(text);
-  now.current = text;
-  useEffect(() => { setFound(null); setError(null); }, [text]);
-  const go = async () => {
-    const work = begin("optimize");
-    setFound(null); setError(null); setRunning(true);
-    try {
-      await fetchDays(runs, work);
-      const got = await core.current.call("optimize", { book, builder, runs, starts: 3, max_dd: maxdd / 100 });
-      if (now.current === text) setFound({ ...got, aim: builder }); else setError(t("opt.changed"));
-    } catch (e) { if (e.message !== "stopped") setError(String(e.message)); } finally { setRunning(false); work.end(); }
-  };
-  return (
-    <div data-testid="optimizer">
-      <h3 data-tip={t("tip.opt")}>{t("opt.title")}</h3>
-      <p className="mute">{t("opt.intro")}</p>
-      <div className="row">
-        <label data-tip={t("tip.opt.builder")}>{t("opt.builder")}
-          <select value={builder} onChange={(e) => setBuilder(e.target.value)} data-testid="opt-builder">
-            {["withdrawal", "sortino", "cagr_dd", "equal"].map((b) => <option key={b} value={b}>{t(`builder.${b}`)}</option>)}</select></label>
-        {builder === "cagr_dd" && <label data-tip={t("tip.opt.maxdd")}>{t("opt.maxdd")}<input type="number" min="1" max="99" value={maxdd} onChange={(e) => setMaxdd(Number(e.target.value))} /></label>}
-        <Btn tip={t("tip.opt.run")} onClick={go} disabled={busy} data-testid="opt-run">{t("opt.run")}</Btn>
-      </div>
-      {(running || found) && said.length > 0 && <pre data-testid="opt-said">{said.join("\n")}</pre>}
-      {error && <p className="bad" data-testid="opt-error">{error}</p>}
-      {found && (
-        <div data-testid="opt-found">
-          {!found.feasible && <p className="bad">{t("opt.infeasible")}</p>}
-          <p className="mute">{t("opt.note")}</p>
-          {found.left_out?.length > 0 && <p className="notice" data-testid="opt-left-out">{t("opt.leftOut", { list: found.left_out.map((j) => `${j.name} ${j.tradable_from}`).join(", ") })}</p>}
-          <div className="tiles">
-            <Tile tip={t("tip.res.withdrawal")} label={t("res.withdrawal")} value={f.pct(found.evaluation.withdrawal)} testid="opt-withdrawal" raw={found.evaluation.withdrawal} />
-            <Tile tip={t("tip.res.cagr")} label={t("res.cagr")} value={f.pct(found.evaluation.cagr)} />
-            <Tile tip={t("tip.res.drawdown")} label={t("res.drawdown")} value={f.pct(found.evaluation.max_drawdown)} />
-          </div>
-          {Object.keys(found.convert).length > 0 && <p className="notice" data-testid="opt-convert">{t("book.convertTodo", { list: Object.entries(found.convert).map(([name, x]) => t("book.convertOne", { amount: f.money(x), ccy: pools.currency, name })).join(", ") })}</p>}
-          <Sorted testid="opt-holdings" rows={found.holdings} cols={[
-            { key: "name", label: t("hold.strategy"), tip: t("tip.hold.strategy"), of: (h) => String(names.get(h.run)?.name ?? h.run) },
-            { key: "pool", label: t("hold.pool"), tip: t("tip.hold.pool"), of: (h) => found.pools.find((p) => poolKey(p) === poolKey(h))?.label },
-            { key: "weight", n: true, label: t("hold.weight"), tip: t("tip.hold.weight"), of: (h) => toPool(h, found) }]}>
-            {(h, i) => (
-              <tr key={i}><td>{names.get(h.run)?.name ?? h.run}</td><td>{found.pools.find((p) => poolKey(p) === poolKey(h))?.label}</td>
-                <td className="n">{f.pct(toPool(h, found), 1)}</td></tr>)}</Sorted>
-          <button data-tip={t("tip.opt.use")} onClick={() => setBook({ ...convertBook(book, found.convert), holdings: found.holdings, aim: found.aim })} data-testid="opt-use">{t("opt.use")}</button>
-        </div>
-      )}
-    </div>
-  );
 }

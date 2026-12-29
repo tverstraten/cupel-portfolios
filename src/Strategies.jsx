@@ -13,7 +13,7 @@ export function Strategies({ t, f, core, book, setBook, pools, catalogue, releas
 
   // US dollars can be had where there are none by converting some, in an account that may
   const room = Object.values(pools.may_convert ?? {}).some((x) => x > 0), usd = pools.pools.some((p) => p.sleeve === "USD");
-  const sleeves = ["CAD", "USD"].filter((s) => pools.pools.some((p) => p.sleeve === s) || (s === "USD" && room));
+  const sleeves = !pools.pools.length ? ["CAD", "USD"] : ["CAD", "USD"].filter((s) => pools.pools.some((p) => p.sleeve === s) || (s === "USD" && room));
   const may = sleeves.join();
   // one row a strategy, with its backtest in each currency the accounts hold
   const all = useMemo(() => strategies(catalogue).map((s) => ({ ...s, runs: s.runs.filter((r) => may.includes(r.sleeve)) })).filter((s) => s.runs.length), [catalogue, may]);
@@ -109,7 +109,7 @@ export function Strategies({ t, f, core, book, setBook, pools, catalogue, releas
                     return <Btn tip={t("tip.cat.add")} key={`${r.run_id}-${poolKey(p)}`} disabled={has} onClick={() => add(r, p)} data-testid={`add-${r.run_id}-${p.sleeve}-${p.lever ? 1 : 0}`}>
                       {has ? t("cat.added") : `${t("cat.add")}: ${p.label}`}</Btn>;
                   });
-                  return r.sleeve === "USD" && !usd && !r.shorts ? [...into, <Btn tip={t("tip.cat.addUsd")} key={`${r.run_id}-usd`} onClick={() => addUsd(r)} data-testid={`add-usd-${r.run_id}`}>{t("cat.addUsd")}</Btn>] : into;
+                  return r.sleeve === "USD" && room && !usd && !r.shorts ? [...into, <Btn tip={t("tip.cat.addUsd")} key={`${r.run_id}-usd`} onClick={() => addUsd(r)} data-testid={`add-usd-${r.run_id}`}>{t("cat.addUsd")}</Btn>] : into;
                 })}</td>
                 <td>{lines(s, (r) => r.evidence ?? r.grade ?? "–")}</td>
                 <td>{lines(s, (r) => (r.evidence_status ? t(`cat.v.${r.evidence_status}`) : "–"))}</td>
@@ -154,7 +154,13 @@ function Fitted({ children, ...rest }) {
       if (!app) return;
       const at = el.getBoundingClientRect(), head = at.top - document.getElementById("strategies").getBoundingClientRect().top;
       const under = app.getBoundingClientRect().bottom - at.bottom, left = innerHeight - (at.top + scrollY) - under;
-      el.style.maxHeight = `${Math.max(180, Math.floor(left >= 260 ? left : innerHeight - head - under - 8))}px`;
+      // Reserve a usable fraction for the list on shorter windows. A hard
+      // breakpoint here made the list shrink when the window grew taller.
+      const header = app.querySelector("header");
+      const pinned = getComputedStyle(header).position === "sticky" ? header.offsetHeight : 0;
+      const available = innerHeight - head - under - pinned - 8;
+      const height = Math.min(available, Math.max(left, innerHeight * 0.4));
+      el.style.maxHeight = `${Math.max(180, Math.floor(height))}px`;
     };
     fit();
     const seen = new ResizeObserver(fit);                    // what stands above it grew or shrank
