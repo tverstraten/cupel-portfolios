@@ -9,10 +9,10 @@ A book, as entered:
 """
 import numpy as np
 
-from . import book as B, pick
+from . import book as B, futures as F, pick
 from .accounts import ACCOUNT_TYPES, CURRENCY, account, book_settings, pool_label
 from .convert import CAD, Convert, may, settle
-from .evaluate import book_arrays, evaluate
+from .evaluate import book_arrays, evaluate, measure, with_cash
 from .release import Release
 from .settings import CoreError
 from .tax import DEFAULTS, rates_of
@@ -100,6 +100,72 @@ class Session:
 
     def rule(self, run):
         return self._release().rule(run)
+
+    def futures(self):
+        return self._release().futures()
+
+    def what_if(self, book, beliefs, step=None):
+        """The book's withdrawal and worst fall under the person's own chances of the futures (simulated, every
+        figure; plans/DATA-AND-FUTURES-PLAN.md section 5). `beliefs`: [{name, chance, first, last, years}]: the chance
+        (0 to 1) that the future starts within F.BY years, the years from now its start may fall in (1: the year
+        that begins today) and how many years it lasts. The futures are taken as not affecting one another. A
+        future's years are the book's own months in the past episodes like it (the release's), where it has a year
+        of them; otherwise nothing is stated for it and it is not simulated, which `made_of` says.
+        Returns {none, mixed: {withdrawal, withdrawal_amount, worst_fall}, futures: [{name, chance, gave, made_of,
+        alone: {withdrawal, withdrawal_amount, worst_fall, year}}], months, years, by, currency}."""
+        step = step or (lambda *a: None)
+        rel = self._release()
+        s, extra = settings_of(book, rel.rates)
+        known = {f["name"] for f in rel.futures()["futures"]}
+        beliefs = [b for b in beliefs or [] if float(b.get("chance") or 0) > 0]
+        if not beliefs:
+            raise CoreError("no future has a chance above zero: there is nothing to work out")
+        if len(beliefs) > F.MOST:
+            raise CoreError(f"at most {F.MOST} futures at once")
+        chance, window, length = [], [], []
+        for b in beliefs:
+            if b.get("name") not in known:
+                raise CoreError(f"{b.get('name')!r} is not a future in this data (as of {rel.as_of})")
+            def whole(key, default):          # what was left out takes its default; a zero that was entered is refused below
+                return default if b.get(key) is None else int(b[key])
+            c, first, last, years = float(b["chance"]), whole("first", 1), whole("last", F.BY), whole("years", 1)
+            if not 0 < c <= 0.99:
+                raise CoreError("a chance is above 0% and at most 99%")
+            if not 1 <= first <= last <= s.mc_years or first > F.BY:
+                raise CoreError(f"a future starts between year 1 and year {F.BY}, its first year no later than its last")
+            if not 1 <= years <= s.mc_years:
+                raise CoreError(f"a future lasts between 1 and {s.mc_years} years")
+            chance.append(c), window.append((first, last)), length.append((years, years))
+        holdings = [dict(h, weight=float(h["weight"])) for h in book.get("holdings", [])]
+        if not holdings:
+            raise CoreError("the portfolio holds nothing yet")
+        step("figures")
+        days, units, pools, mfac = book_arrays(s, rel, holdings)
+        u2, p2, w2, m2, _ = with_cash(s, units, pools, np.clip(np.array([h["weight"] for h in holdings]), 0, None), mfac)
+        _, _, r, _ = measure(s, u2, days, p2, w2, m2)
+        if r is None:
+            raise CoreError("the portfolio's value reaches zero or it has under three months: nothing to draw from")
+        months = days[B.month_ends(days)][1:]
+        names = [b["name"] for b in beliefs]
+        episodes = {}
+        for e in rel.futures()["episodes"]:
+            if e["future"] in names:
+                i = names.index(e["future"])
+                episodes[i] = np.r_[episodes.get(i, np.array([], dtype=np.int64)), F.episode_months(months, [(e["first_month"], e["last_month"])])]
+        step("futures")
+        factor = np.ones((len(names), len(names)))
+        base, gave, _ = F.calibrate(chance, window, factor, length, s.mc_years)
+        got = F.what_if(s, r, F.table(base, factor), length, episodes=episodes)
+
+        def figures(x):
+            return {"withdrawal": x["withdrawal"], "withdrawal_amount": x["withdrawal"] * s.book_cad, "worst_fall": x["worst_fall"]}
+
+        def made_of(used):
+            return "episode" if used.get("episode") else "judged" if used.get("judged") else "unstated"
+        return {"currency": s.ccy, "months": int(len(r)), "years": s.mc_years, "by": F.BY,
+                "none": figures(got["none"]), "mixed": figures(got["mixed"]),
+                "futures": [{"name": n, "chance": chance[i], "gave": float(gave[i]), "made_of": made_of(got["alone"][i]["used"][i]),
+                             "alone": dict(figures(got["alone"][i]), year=got["alone"][i]["year"])} for i, n in enumerate(names)]}
 
     def open_usd(self, book, part=0.10):
         """US dollars for a book that holds none, so that a US strategy can be added to it: {accounts: {name: the

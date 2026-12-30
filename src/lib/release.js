@@ -11,7 +11,8 @@
 // A release is over 5 GB, nearly all of it the strategies' days (equity/<first run>-<last run>.parquet). Those are
 // not fetched with the release: `partsOf` brings the ones a portfolio's strategies are in when it is worked out, and
 // they stay here. Of edge/ and mechanism/ the app reads the two parts that say how each strategy works, to search by
-// (WORKS); the rest are never fetched.
+// (WORKS); the rest are never fetched. Nor is data/ (the data sets, their history and the standings: the website's).
+// future/ (the futures and the past episodes like each) is small and comes with the release.
 // A part the release in hand already has, with the same SHA-256, is copied and not downloaded again: an update
 // downloads the differences.
 
@@ -26,7 +27,7 @@ const DAYS = /^equity\/(\d+)-(\d+)\.parquet$/;
 const CANDIDATES = /^candidates\/[A-Z]+\.parquet$/;         // what a portfolio is built from, by currency
 export const onDemand = (part) => DAYS.test(part) || CANDIDATES.test(part);
 const WORKS = new Set(["mechanism/mechanisms.parquet", "mechanism/strategy_mechanisms.parquet"]);
-const unread = (part) => /^(edge|mechanism)\//.test(part) && !WORKS.has(part);
+const unread = (part) => /^(edge|mechanism|data)\//.test(part) && !WORKS.has(part);
 const atOnce = (p) => !onDemand(p.part) && !unread(p.part);
 
 const partPath = (id, part) => `releases/${id}/${part}`;

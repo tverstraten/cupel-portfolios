@@ -126,5 +126,5 @@ export function importBook(text) {
 
 // A title or a future search preference does not change the holdings being evaluated.
 export function analysisKey(book) {
-  return JSON.stringify({...book,name:undefined,generation:undefined});
+  return JSON.stringify({...book,name:undefined,generation:undefined,beliefs:undefined});
 }

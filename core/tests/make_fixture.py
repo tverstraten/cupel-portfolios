@@ -50,6 +50,8 @@ MECHANISMS = [("market_risk", "risk-based", None, "The assets' own premium", "pa
               ("momentum", "behavioural", None, "Momentum", "what has risen keeps rising for a while"),
               ("time_series_momentum", "behavioural", "momentum", "Trend following", "holds each while its own price rises")]
 WORKS = [("index fund", "market_risk"), ("trend", "time_series_momentum"), ("momentum", "momentum")]     # by a word of the name
+FUTURES = [("bust", "Bust", "prices fall for two to three years"), ("price_war", "Price war", "the price of the same work keeps falling")]
+EPISODES = [("bust", "made-up", "2015-06-01", "2016-11-01")]     # 18 months inside the runs' days
 FIRST, LAST = "2010-01-04", "2025-12-31"
 
 # the books the tests evaluate; BOOK is a Canadian household with a margin account, US a household in the US
@@ -162,6 +164,15 @@ def data_parts():
     parts["mechanism/strategy_mechanisms.parquet"] = parquet_bytes(pa.Table.from_pylist([
         {"strategy_id": r[0], "sleeve": r[1], "view": "built", "mechanism": m} for r in RUNS if r[0] not in VARIATION_OF
         for m in [next((n for w, n in WORKS if w in r[2]), None)] if m]))
+    # the futures as a release carries them (cupel's futures.tables): one with a past episode inside these runs' days
+    # (made up, like the runs), one with none; no chance of either
+    import datetime as dt
+    parts["future/futures.parquet"] = parquet_bytes(pa.Table.from_pylist([
+        {"name": n, "ord": i, "kind": "ai", "title": t, "about": a} for i, (n, t, a) in enumerate(FUTURES)]))
+    parts["future/episodes.parquet"] = parquet_bytes(pa.table({
+        "future": [e[0] for e in EPISODES], "name": [e[1] for e in EPISODES],
+        "first_month": pa.array([dt.date.fromisoformat(e[2]) for e in EPISODES], pa.date32()),
+        "last_month": pa.array([dt.date.fromisoformat(e[3]) for e in EPISODES], pa.date32())}))
     manifest = {"format": 1, "release_id": 1, "as_of": LAST, "rating_method": "fixture", "made_at": "2026-10-05 00:00:00",
                 "base_release": None, "runs": len(RUNS),
                 "parts": [{"part": k, "sha256": hashlib.sha256(v).hexdigest(), "bytes": len(v)} for k, v in parts.items()]}

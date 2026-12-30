@@ -122,3 +122,46 @@ def test_the_what_if_says_each_future_alone_at_its_worst_timing_and_the_chances_
     assert got["alone"][0]["year"] == 1                               # a fall hurts most in the first years
     assert got["alone"][0]["worst_fall"] < got["none"]["worst_fall"] < 0
     assert got["doubled"]["used"][0]["judged"] > got["mixed"]["used"][0]["judged"] > got["halved"]["used"][0]["judged"]
+
+
+def _session():
+    import json
+    import pathlib
+    from cupel_core.api import Session
+    here = pathlib.Path(__file__).resolve().parent / "release"
+    s = Session()
+    s.open(json.loads((here / "manifest.json").read_text(encoding="utf-8")), lambda p: (here / p).read_bytes())
+    return s
+
+
+def test_the_release_gives_the_futures_and_their_episodes_and_no_chance():
+    got = _session().futures()
+    assert [f["name"] for f in got["futures"]] == ["bust", "price_war"]
+    assert set(got["futures"][0]) == {"name", "kind", "title", "about"}
+    assert got["episodes"] == [{"future": "bust", "name": "made-up", "first_month": "2015-06", "last_month": "2016-11"}]
+
+
+def test_a_persons_own_chances_change_their_withdrawal_and_say_what_each_was_made_of():
+    from make_fixture import BOOK
+    s = _session()
+    plain = s.evaluate(BOOK, detail=False)["withdrawal"]
+    got = s.what_if(BOOK, [{"name": "bust", "chance": 0.5, "first": 1, "last": 4, "years": 3},
+                           {"name": "price_war", "chance": 0.6, "first": 1, "last": 4, "years": 10}])
+    assert got["none"]["withdrawal"] == plain                     # no future: the evaluation's own figure, not a near one
+    assert got["none"]["withdrawal_amount"] == pytest.approx(plain * 580000)
+    bust, war = got["futures"]
+    assert (bust["made_of"], war["made_of"]) == ("episode", "unstated")
+    assert abs(bust["gave"] - 0.5) <= 0.002 and abs(war["gave"] - 0.6) <= 0.002      # the paths give the stated chances back
+    assert war["alone"]["withdrawal"] == plain                    # nothing is stated for it: not simulated
+    assert bust["alone"]["withdrawal"] != plain and 1 <= bust["alone"]["year"] <= 30
+    assert got["mixed"]["withdrawal"] != plain
+    # the same beliefs give the same answer; a chance of nothing is left out; what cannot be worked out is said
+    assert s.what_if(BOOK, [{"name": "bust", "chance": 0.5, "first": 1, "last": 4, "years": 3},
+                            {"name": "price_war", "chance": 0.6, "first": 1, "last": 4, "years": 10}]) == got
+    only = s.what_if(BOOK, [{"name": "bust", "chance": 0.5, "first": 1, "last": 4, "years": 3}, {"name": "price_war", "chance": 0}])
+    assert [f["name"] for f in only["futures"]] == ["bust"]
+    for bad, said in (([], "nothing to work out"), ([{"name": "nope", "chance": 0.3}], "not a future"),
+                      ([{"name": "bust", "chance": 1.2}], "at most 99%"), ([{"name": "bust", "chance": 0.3, "first": 20, "last": 25}], "year 15"),
+                      ([{"name": "bust", "chance": 0.3, "years": 0}], "lasts between")):
+        with pytest.raises(CoreError, match=said):
+            s.what_if(BOOK, bad)

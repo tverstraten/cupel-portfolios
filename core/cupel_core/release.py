@@ -206,6 +206,22 @@ class Release:
         return {"list": [{k: m[k] for k in ("name", "kind", "parent", "title", "description")} for m in words],
                 "of": [[s, sleeve, view, at[m]] for s, sleeve, view, m in zip(*cols) if m in at]}
 
+    def futures(self):
+        """The futures cupel keeps in view and the past episodes like each, as the release carries them (no chance
+        of any is in a release): {futures: [{name, kind, title, about}] in cupel's order, episodes: [{future, name,
+        first_month, last_month}]}. Both empty in data without them."""
+        names = {p["part"] for p in self.manifest["parts"]}
+        parts = ("future/futures.parquet", "future/episodes.parquet")
+        if not names.issuperset(parts):
+            return {"futures": [], "episodes": []}
+        try:
+            futures, episodes = (_table(check_part(self.manifest, p, self._get_part(p))).to_pylist() for p in parts)
+        except FileNotFoundError:
+            return {"futures": [], "episodes": []}
+        return {"futures": [{k: f[k] for k in ("name", "kind", "title", "about")} for f in sorted(futures, key=lambda f: f["ord"])],
+                "episodes": [{"future": e["future"], "name": e["name"], "first_month": str(e["first_month"])[:7],
+                              "last_month": str(e["last_month"])[:7]} for e in episodes]}
+
     def catalogue(self):
         """The runs as rows a screen can list: every field of runs.parquet that is a plain value."""
         out = []

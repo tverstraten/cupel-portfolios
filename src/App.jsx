@@ -2,6 +2,7 @@ import TeachingTip from "./TeachingTip.jsx";
 import { HoldingsTable } from "./HoldingsTable.jsx";
 // Direct-access portfolio workspace. Calculations run in the local worker.
 import { Compare, Fold, Optimizer, Proposal, Generation, preference, remember, snapshot } from "./Workspace.jsx";
+import { WhatIf } from "./WhatIf.jsx";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { makeApi } from "./lib/api.js";
 import { analysisKey, convertBook, fitCollateral, fitToPools, fromPool, newBook, poolKey, poolTotals, renameAccount, setHolding, systemCountry, toPool } from "./lib/book.js";
@@ -50,6 +51,8 @@ export default function App() {
   const [data, setData] = useState({ status: "idle" });  // the fetch: idle | fetching | current | offline | refused
   const [check, setCheck] = useState(null);              // the self-check: {none} | {results}
   const [catalogue, setCatalogue] = useState([]);
+  const [futures, setFutures] = useState([]);            // the futures the data in hand names (none in data without them)
+  const [whatIf, setWhatIf] = useState(null);            // {of: the book's text when worked out, value | error}
   const [book, setBookState] = useState(newBook(systemCountry()));
   const [pools, setPools] = useState(null);
   const [poolsError, setPoolsError] = useState(null);
@@ -76,6 +79,7 @@ export default function App() {
     given.current = new Set();
     opened.current = rel.release_id;
     setCatalogue(await core.current.call("catalogue"));
+    setFutures((await core.current.call("futures")).futures);
     setRelease(rel);
   }, []);
 
@@ -126,6 +130,7 @@ export default function App() {
           opened.current = rel.release_id;
           const catalogue = await core.current.call("catalogue");
           setCatalogue(catalogue);
+          setFutures((await core.current.call("futures")).futures);
           setRelease(rel);
           setData({ status: "current", changed: true });
           work.end();
@@ -284,6 +289,19 @@ export default function App() {
       setResult({ ...(result?.of === bookText ? result : {}), error: null, of: bookText, value });
     } catch (e) {
       if (e.message !== "stopped") setResult({ of: bookText, error: String(e.message) });
+    } finally { work.end(); }
+  };
+
+  // a person's own chances of the futures, worked out on the portfolio as it stands (src/WhatIf.jsx)
+  const workWhatIf = async (beliefs) => {
+    const work = begin("whatif");
+    try {
+      await fetchDays(book.holdings.map((h) => h.run), work);
+      const value = await core.current.call("what_if", { book, beliefs });
+      work.check();
+      setWhatIf({ of: bookText, value });
+    } catch (e) {
+      if (e.message !== "stopped") setWhatIf({ of: bookText, error: String(e.message) });
     } finally { work.end(); }
   };
 
@@ -958,6 +976,10 @@ function Results({ unified,editor, setTab, definitions, setDefinitions, t, f, bo
                   <FutureTiles t={t} f={f} mc={r.monte_carlo} ccy={ccy} />
                   <Fan fan={r.monte_carlo.fan} format={f.money} />
                   <p className="mute">{t("res.fan.note", { paths: f.money(r.monte_carlo.paths) })}</p>
+              </Fold>}
+              {futures.length > 0 && <Fold id="whatif" title={t("whatif.title")}>
+                  <WhatIf t={t} f={f} futures={futures} book={book} setBook={setBook} ready={ready} run={workWhatIf}
+                          answer={whatIf} stale={whatIf?.of !== bookText} ccy={ccy} />
               </Fold>}
               {r.correlations?.length > 1 && <Fold id="correlations" title={t("work.corr")}>
                 <p className="mute">{t("work.corrNote")}</p>

@@ -25,6 +25,7 @@ from . import book as B
 from .settings import MC_SEED, CoreError
 
 SEED_STARTS, SEED_LENGTHS, SEED_EPISODES = 1, 2, 3     # added to s.mc_seed: three streams apart from the months' own
+BY = 15                                                # a stated chance is of starting within this many years
 MOST = 12                                              # futures in one table (its last axis is 2 ** n)
 
 
@@ -97,7 +98,7 @@ def started_by(drawn, years):
     return ((drawn.start >= 0) & (drawn.start < years)).mean(axis=0)
 
 
-def calibrate(chance, window, factor, length, years, by=15, paths=20000, seed=MC_SEED,
+def calibrate(chance, window, factor, length, years, by=BY, paths=20000, seed=MC_SEED,
               rounds=60, within=0.002):
     """Each future's chance a year, the same in every year of its window = (first, last) (years from now, 1: the
     year that begins today) and zero outside it, found so that paths drawn from the table give its stated chance

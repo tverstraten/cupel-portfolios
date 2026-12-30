@@ -53,6 +53,16 @@
    "bytes": 1402
   },
   {
+   "part": "future/futures.parquet",
+   "sha256": "3b170b6b9f084b744006587a137371ac12018d15bcb42f94bb416bb0839c5119",
+   "bytes": 1722
+  },
+  {
+   "part": "future/episodes.parquet",
+   "sha256": "c2329289bbae16179f6bea7ae7b5c91cbb4349806a6699dd8f0d6d70d5497165",
+   "bytes": 1290
+  },
+  {
    "part": "reference.json",
    "sha256": "b6438fa37d048fea0ffa594369c012585b213c60dc173918c9402746b81b7a08",
    "bytes": 2376

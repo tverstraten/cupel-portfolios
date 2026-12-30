@@ -8,6 +8,7 @@ import { Btn } from "./Flyover.jsx";
 export const STEPS = {
   build: ["data", "compare", "choose", "weights", "figures", "each", "baseline"],
   evaluate: ["data", "figures", "each"],
+  whatif: ["data", "figures", "futures"],
   optimize: ["data", "weights", "figures", "each", "baseline"],
   check: ["check"],
   sync: ["data", "read"],

@@ -52,6 +52,8 @@ CALLS = {
     "open": _open,
     "catalogue": lambda a: _session.catalogue(),
     "mechanisms": lambda a: _session.mechanisms(),
+    "futures": lambda a: _session.futures(),
+    "what_if": lambda a: _session.what_if(a["book"], a["beliefs"], step=_step),
     "rule": lambda a: _session.rule(a["run"]),
     "open_usd": lambda a: _session.open_usd(a["book"]),
     "account_types": lambda a: account_types(a["country"]),
