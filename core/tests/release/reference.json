@@ -76,12 +76,12 @@
    "years": 30
   },
   "expect": {
-   "cagr": 0.13789708718375238,
-   "final": 4575740.20219389,
-   "max_drawdown": 0.10285412557259999,
-   "sortino": 2.226261354861597,
-   "withdrawal": 0.08460157235164469,
-   "withdrawal_flat": 0.09941419724159377
+   "cagr": 0.1378970871837526,
+   "final": 4575740.202193893,
+   "max_drawdown": 0.10285412557259976,
+   "sortino": 2.2262613548616033,
+   "withdrawal": 0.08460157235164475,
+   "withdrawal_flat": 0.09941419724159396
   },
   "name": "a Canadian household with a margin account"
  },
@@ -128,11 +128,11 @@
   },
   "expect": {
    "cagr": 0.1357237773898643,
-   "final": 3060681.7154102297,
-   "max_drawdown": 0.24314393138901447,
-   "sortino": 1.7817200768072778,
+   "final": 3060681.7154102307,
+   "max_drawdown": 0.2431439313890147,
+   "sortino": 1.7817200768072767,
    "withdrawal": 0.07117563319522313,
-   "withdrawal_flat": 0.08665388214657777
+   "withdrawal_flat": 0.08665388214657778
   },
   "name": "a US household, quarterly"
  }

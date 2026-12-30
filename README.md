@@ -380,7 +380,7 @@ The release folder can be re-opened at any time from the **Data** screen. Each l
 | `runs` | integer | Number of strategy runs |
 | `parts` | array | Each part: `{ part, sha256, bytes }` |
 
-The daily values are in parts named `equity/<first run>-<last run>.parquet`. Signed in, the app fetches one only when a strategy in it is held. For the after-tax figures, `runs.parquet` gives each run's `turnover` (sold in a year over its average equity), `holding_days` (the median) and `time_in_market` (a share of days); without them those figures are left out.
+The daily values are in parts named `equity/<first run>-<last run>.parquet`, each run's as `change`: its percentage change since its first day (a release holds no value in an amount of money; format 2). Signed in, the app fetches one only when a strategy in it is held. For the after-tax figures, `runs.parquet` gives each run's `turnover` (sold in a year over its average equity), `holding_days` (the median) and `time_in_market` (a share of days); without them those figures are left out.
 
 `candidates/<currency>.parquet` holds the runs a portfolio may be built from, with their daily values, and `simulated.parquet` the years before a leveraged or inverse fund existed, rebuilt from its index. Both are optional: without the first, **Generate portfolio** says the data is too old.
 

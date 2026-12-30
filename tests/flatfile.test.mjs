@@ -47,7 +47,7 @@ function mockFileList(dir, folderName = "sample") {
 describe("releaseFromFolder", () => {
   it("parses sample/ and produces a valid manifest", async () => {
     const { manifest } = await releaseFromFolder(mockFileList(SAMPLE));
-    assert.equal(manifest.format, 1);
+    assert.equal(manifest.format, 2);
     assert.ok(Number.isSafeInteger(manifest.release_id) && manifest.release_id > 0);
     assert.ok(Array.isArray(manifest.parts) && manifest.parts.length > 0);
     checkManifest(manifest);

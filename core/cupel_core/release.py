@@ -1,7 +1,8 @@
 """A data release, read and checked (OPPORTUNITY-PLAN-APPS.md A3). cupel writes one with `py 4_book.py release`:
 a manifest (its id, what it is as of, the rating method, and each part's name, size and SHA-256) and the parts,
 Parquet files: `runs.parquet` (one row a run: what it is and its ratings), `equity/<from>-<to>.parquet` (each
-run's daily equity, with its gross exposure and margin where the engine gave them), `fx.parquet` and
+run's days: its `change`, the percentage change since its first day, with its gross exposure and margin where the
+engine gave them; a release never holds a run's value in an amount of money), `fx.parquet` and
 `margin_rate.parquet`; since release 5 also `candidates/<currency>.parquet` (the runs a portfolio is built from, in
 the builder's order, with their days) and `simulated.parquet` (the years before a fund a run trades existed, rebuilt).
 
@@ -17,7 +18,10 @@ import numpy as np
 
 from .settings import CoreError
 
-FORMAT = 1
+# 2: a run's days are its `change`, each day's percentage change since its first day. 1 (before 2026-12-30) gave its
+# value as `equity`; both are read, and both become levels here: only a curve's ratios are ever used
+FORMATS = (1, 2)
+FORMAT = FORMATS[-1]
 # a part of the runs' days, named by the first and the last run in it
 EQUITY = re.compile(r"^equity/(\d+)-(\d+)\.parquet$")
 
@@ -45,6 +49,13 @@ def _days(col):
     return np.asarray(col.to_numpy(zero_copy_only=False), dtype="datetime64[D]")
 
 
+def _levels(t):
+    """A part's curves as levels: 1 + change / 100 (1 on a run's first day), or a format 1 part's values as they are."""
+    if "change" in t.column_names:
+        return 1 + np.asarray(t.column("change").to_numpy(zero_copy_only=False), dtype=float) / 100
+    return np.asarray(t.column("equity").to_numpy(zero_copy_only=False), dtype=float)
+
+
 class Release:
     """One release, held in memory: `runs` ({run_id: what it is}), each run's curve (`curve(run_id)`), `fx` and
     `rates` (the margin loan's rate by sleeve and month).
@@ -54,7 +65,7 @@ class Release:
     here yet. Otherwise every part is read and checked at once."""
 
     def __init__(self, manifest, get_part, lazy=False):
-        if manifest.get("format") != FORMAT:
+        if manifest.get("format") not in FORMATS:
             raise CoreError(f"this release is format {manifest.get('format')!r}; this version reads format {FORMAT}: "
                             f"a newer version of the application is needed")
         self.manifest, self._get_part = manifest, get_part
@@ -81,7 +92,7 @@ class Release:
             t = read(part)
             ids = np.asarray(t.column("run_id").to_numpy(zero_copy_only=False))
             days = _days(t.column("day"))
-            eq = np.asarray(t.column("equity").to_numpy(zero_copy_only=False), dtype=float)
+            eq = _levels(t)
             margin = np.asarray(t.column("margin").to_numpy(zero_copy_only=False), dtype=float)
             # each run's rows are together, in day order (as written)
             cut = np.flatnonzero(np.r_[True, ids[1:] != ids[:-1], True])
@@ -94,8 +105,9 @@ class Release:
         self.simulated = {}
         if "simulated.parquet" in names:
             t = read("simulated.parquet")
+            sim = _levels(t)
             for rid, a, b in self._cut(t):
-                self.simulated[rid] = (_days(t.column("day"))[a:b], t.column("equity").to_numpy(zero_copy_only=False)[a:b].astype(float))
+                self.simulated[rid] = (_days(t.column("day"))[a:b], sim[a:b])
         self._candidates = {}
         t = read("fx.parquet")
         self.fx_days = _days(t.column("day"))
@@ -107,7 +119,7 @@ class Release:
             self.rates.setdefault(sleeve, {})[month] = float(rate) / 100
 
     def curve(self, run_id):
-        """(days, equity, margin) of a run; raises CoreError for a run the release does not hold."""
+        """(days, levels, margin) of a run, the levels in no unit (only their ratios count); raises CoreError for a run the release does not hold."""
         if run_id not in self._curves:
             self._read_run(run_id)
         if run_id not in self._curves:
@@ -148,7 +160,7 @@ class Release:
                                 "and build again") from None
             t = _table(check_part(self.manifest, part, data))
             days = _days(t.column("day"))
-            eq, margin = (np.asarray(t.column(c).to_numpy(zero_copy_only=False), dtype=float) for c in ("equity", "margin"))
+            eq, margin = _levels(t), np.asarray(t.column("margin").to_numpy(zero_copy_only=False), dtype=float)
             unknown = t.column("margin_unknown").to_pylist()
             out = []
             for rid, a, b in self._cut(t):
@@ -174,8 +186,8 @@ class Release:
             t = _table(check_part(self.manifest, part, data))
             t = t.filter(pc.equal(t.column("run_id"), run_id))
             if t.num_rows:
-                self._curves[run_id] = (_days(t.column("day")),) + tuple(
-                    np.asarray(t.column(c).to_numpy(zero_copy_only=False), dtype=float) for c in ("equity", "margin"))
+                self._curves[run_id] = (_days(t.column("day")), _levels(t),
+                                        np.asarray(t.column("margin").to_numpy(zero_copy_only=False), dtype=float))
                 return
 
     def rule(self, run_id):

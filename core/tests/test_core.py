@@ -90,7 +90,7 @@ def test_a_changed_part_is_refused_and_the_release_in_hand_is_kept():
     raises(lambda: other.open(manifest, lambda p: good[:-1] if p == part else (HERE / "release" / p).read_bytes()), "bytes")
     raises(lambda: s.open(manifest, lambda p: flipped if p == part else (HERE / "release" / p).read_bytes()), "checksum")
     assert s.rel is not None and len(s.rel.runs) == 14                      # the one it had is still the one in hand
-    raises(lambda: Session().open(dict(manifest, format=2), lambda p: b""), "format")
+    raises(lambda: Session().open(dict(manifest, format=99), lambda p: b""), "format")
     raises(lambda: Session().catalogue(), "no release")
 
 

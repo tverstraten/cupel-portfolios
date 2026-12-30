@@ -19,8 +19,8 @@
       "properties": {
         "format": {
           "type": "integer",
-          "const": 1,
-          "description": "Format version. This version of the app reads format 1 only."
+          "enum": [1, 2],
+          "description": "Format version. 2: a run's days are given as `change`, the percentage change since its first day; no value in an amount of money is in a release. 1 (before 2026-12-30) gave them as `equity`. This version of the app reads both."
         },
         "release_id": {
           "type": "integer",
@@ -130,7 +130,7 @@
 
     "EquityParquet": {
       "title": "equity/<range>.parquet",
-      "description": "Daily equity curves for a contiguous range of runs. Each file name encodes the first and last run_id it contains (zero-padded to 7 digits), e.g. equity/0000101-0000204.parquet.\n\nRows are sorted by run_id then day. All runs in runs.parquet must appear in exactly one equity file.",
+      "description": "Each run's days for a contiguous range of runs, as its percentage change since its first day. Each file name encodes the first and last run_id it contains (zero-padded to 7 digits), e.g. equity/0000101-0000204.parquet.\n\nRows are sorted by run_id then day. All runs in runs.parquet must appear in exactly one equity file.",
       "type": "object",
       "properties": {
         "run_id": {
@@ -142,16 +142,16 @@
           "format": "date",
           "description": "Trading day (date32 in Parquet)."
         },
-        "equity": {
+        "change": {
           "type": "number",
-          "description": "Portfolio equity on this day, normalised so the first day equals 1.0 (float64)."
+          "description": "The run's percentage change since its first day (float64): 0 on its first day, 35.2 where it stands 35.2% above it. Never a value in an amount of money."
         },
         "margin": {
           "type": "number",
           "description": "Gross margin used on this day as a fraction of capital, or 0 if no margin (float64)."
         }
       },
-      "required": ["run_id", "day", "equity", "margin"]
+      "required": ["run_id", "day", "change", "margin"]
     },
 
     "CandidatesParquet": {
@@ -161,23 +161,23 @@
       "properties": {
         "run_id": { "type": "integer", "description": "Run identifier; the run is also in runs.parquet." },
         "day": { "type": "string", "format": "date", "description": "Trading day (date32 in Parquet)." },
-        "equity": { "type": "number", "description": "The run's value on this day (float64), as in its equity file." },
+        "change": { "type": "number", "description": "The run's percentage change since its first day (float64), as in its equity file." },
         "margin": { "type": ["number", "null"], "description": "As in its equity file." },
         "margin_unknown": { "type": "boolean", "description": "The run may borrow and its margin was not recorded: no margin account may hold it." }
       },
-      "required": ["run_id", "day", "equity", "margin", "margin_unknown"]
+      "required": ["run_id", "day", "change", "margin", "margin_unknown"]
     },
 
     "SimulatedParquet": {
       "title": "simulated.parquet",
-      "description": "The years before a run's own first day, for runs that trade a leveraged or inverse fund, simulated on the fund rebuilt from its index. They join the run's first value. Optional.\n\nFile name: simulated.parquet",
+      "description": "The years before a run's own first day, for runs that trade a leveraged or inverse fund, simulated on the fund rebuilt from its index. They join the run's first day, so they too are changes since it (the last of them near 0). Optional.\n\nFile name: simulated.parquet",
       "type": "object",
       "properties": {
         "run_id": { "type": "integer", "description": "Run identifier." },
         "day": { "type": "string", "format": "date", "description": "Trading day (date32 in Parquet)." },
-        "equity": { "type": "number", "description": "The simulated value on this day (float64)." }
+        "change": { "type": "number", "description": "The simulated percentage change, on this day, since the run's own first day (float64)." }
       },
-      "required": ["run_id", "day", "equity"]
+      "required": ["run_id", "day", "change"]
     },
 
     "FxParquet": {

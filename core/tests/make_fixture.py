@@ -99,7 +99,8 @@ def data_parts():
     days = np.arange(np.datetime64(FIRST), np.datetime64(LAST) + 1)
     days = days[np.is_busday(days)]
     market = rng.normal(0.0003, 0.008, len(days))
-    rows, eq_rows = [], {"run_id": [], "day": [], "equity": [], "gross": [], "margin": []}
+    # `change`: each day's percentage change since the run's first day, the only form a release gives a curve in
+    rows, eq_rows = [], {"run_id": [], "day": [], "change": [], "gross": [], "margin": []}
     for rid, sleeve, name, mu, sd, shorts, skip in RUNS:
         own = rng.normal(mu, sd, len(days))
         r = (0.5 * market + own) if not shorts else (own - 0.2 * market)
@@ -118,7 +119,7 @@ def data_parts():
                          side="long/short" if shorts else "long-only"))
         eq_rows["run_id"] += [rid] * len(d)
         eq_rows["day"] += [x.astype(object) for x in d]
-        eq_rows["equity"] += eq.tolist()
+        eq_rows["change"] += ((eq / eq[0] - 1) * 100).tolist()
         eq_rows["gross"] += gross.tolist()
         eq_rows["margin"] += gross.tolist()
     fx = 1.25 + 0.1 * np.sin(np.arange(len(days)) / 400.0)
@@ -133,7 +134,7 @@ def data_parts():
         "runs.parquet": parquet_bytes(pa.Table.from_pylist(rows)),
         "equity/0000101-0000207.parquet": parquet_bytes(pa.table({
             "run_id": pa.array(eq_rows["run_id"], pa.int32()), "day": pa.array(eq_rows["day"], pa.date32()),
-            "equity": pa.array(eq_rows["equity"], pa.float64()), "gross": pa.array(eq_rows["gross"], pa.float64()),
+            "change": pa.array(eq_rows["change"], pa.float64()), "gross": pa.array(eq_rows["gross"], pa.float64()),
             "margin": pa.array(eq_rows["margin"], pa.float64())})),
         "fx.parquet": parquet_bytes(pa.table({"day": pa.array([x.astype(object) for x in days], pa.date32()),
                                               "cad_per_usd": fx.tolist()})),
@@ -148,16 +149,16 @@ def data_parts():
         take = lambda k: [eq_rows[k][i] for i in rows_of]  # noqa: E731, B023
         parts[f"candidates/{sleeve}.parquet"] = parquet_bytes(pa.table({
             "run_id": pa.array(take("run_id"), pa.int32()), "day": pa.array(take("day"), pa.date32()),
-            "equity": pa.array(take("equity"), pa.float64()), "margin": pa.array(take("margin"), pa.float64()),
+            "change": pa.array(take("change"), pa.float64()), "margin": pa.array(take("margin"), pa.float64()),
             "margin_unknown": pa.array([False] * len(rows_of))}))
-    sim = {"run_id": [], "day": [], "equity": []}
+    # the simulated years join the run's first value: changes since that day too, the last of them 0
+    sim = {"run_id": [], "day": [], "change": []}
     for rid, n in SIMULATED.items():
-        first = eq_rows["equity"][at[rid][0]]
         back = np.cumprod(1 + rng.normal(0.0003, 0.01, n))
         sim["run_id"] += [rid] * n; sim["day"] += [x.astype(object) for x in days[:n]]
-        sim["equity"] += (first * back / back[-1]).tolist()
+        sim["change"] += ((back / back[-1] - 1) * 100).tolist()
     parts["simulated.parquet"] = parquet_bytes(pa.table({
-        "run_id": pa.array(sim["run_id"], pa.int32()), "day": pa.array(sim["day"], pa.date32()), "equity": pa.array(sim["equity"], pa.float64())}))
+        "run_id": pa.array(sim["run_id"], pa.int32()), "day": pa.array(sim["day"], pa.date32()), "change": pa.array(sim["change"], pa.float64())}))
     # how each works: two mechanisms, the second a form of the first, and what each strategy is built as
     parts["mechanism/mechanisms.parquet"] = parquet_bytes(pa.Table.from_pylist([
         {"name": n, "kind": k, "parent": p, "title": t, "description": d, "ord": i} for i, (n, k, p, t, d) in enumerate(MECHANISMS)]))
@@ -173,7 +174,7 @@ def data_parts():
         "future": [e[0] for e in EPISODES], "name": [e[1] for e in EPISODES],
         "first_month": pa.array([dt.date.fromisoformat(e[2]) for e in EPISODES], pa.date32()),
         "last_month": pa.array([dt.date.fromisoformat(e[3]) for e in EPISODES], pa.date32())}))
-    manifest = {"format": 1, "release_id": 1, "as_of": LAST, "rating_method": "fixture", "made_at": "2026-10-05 00:00:00",
+    manifest = {"format": 2, "release_id": 1, "as_of": LAST, "rating_method": "fixture", "made_at": "2026-10-05 00:00:00",
                 "base_release": None, "runs": len(RUNS),
                 "parts": [{"part": k, "sha256": hashlib.sha256(v).hexdigest(), "bytes": len(v)} for k, v in parts.items()]}
     return manifest, parts

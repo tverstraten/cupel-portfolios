@@ -1,5 +1,5 @@
 {
- "format": 1,
+ "format": 2,
  "release_id": 1,
  "as_of": "2025-12-31",
  "rating_method": "fixture",
@@ -14,8 +14,8 @@
   },
   {
    "part": "equity/0000101-0000207.parquet",
-   "sha256": "f62d3758e0f72300a75db595ffaffc3236c9ef5b59e75d687146f8f0cc60aac8",
-   "bytes": 654137
+   "sha256": "ce644f170130f630c55f6537dbdc79ef1c803e8f238cf95978e23caec9848dde",
+   "bytes": 653918
   },
   {
    "part": "fx.parquet",
@@ -29,17 +29,17 @@
   },
   {
    "part": "candidates/CAD.parquet",
-   "sha256": "1cce8afcf7b31aa1083c063035f6d2648453440cd5b26bebd2018efe685468ae",
-   "bytes": 333983
+   "sha256": "2ba514deee4baea28a793ef0b5e9f0c8c5886aa50f9c60c4a4a1da9621d893d3",
+   "bytes": 333987
   },
   {
    "part": "candidates/USD.parquet",
-   "sha256": "6479e1fa51654b2dc1a097aab2567cd30788a4929c06a6d11f7f27d1da034c72",
-   "bytes": 286336
+   "sha256": "1e87a103cf781a560cab3df9b92b692b750dd46c56c8d3a92d120c92bf8f5991",
+   "bytes": 286561
   },
   {
    "part": "simulated.parquet",
-   "sha256": "e41ac0cdc3c877e0088ce8e86f095fdcf082dd81a5453d272b4687b5b5582fc5",
+   "sha256": "6392063719548f22221c219fc33e9c68d71df9ceb3f01d6c7e861d2a24efccca",
    "bytes": 2138
   },
   {
@@ -64,7 +64,7 @@
   },
   {
    "part": "reference.json",
-   "sha256": "b6438fa37d048fea0ffa594369c012585b213c60dc173918c9402746b81b7a08",
+   "sha256": "e2cedcf98161ddcea6ef211dc70c58be34d9336c64b098865742572ddf0721f2",
    "bytes": 2376
   }
  ]
