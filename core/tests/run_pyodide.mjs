@@ -1,7 +1,7 @@
 // The core's tests under Pyodide, in Node (OPPORTUNITY-PLAN-APPS.md A2: "the core's tests under CPython and under
 // Pyodide (in Node, which runs the same WebAssembly)"). It loads the very runtime files the app ships
 // (app/public/pyodide, fetched by app/scripts/fetch-pyodide.mjs), puts the core and its tests into Pyodide's
-// file system, and calls every test_ function of test_core.py: the tests pytest runs under CPython, held to the
+// file system, and calls every test_ function of test_core.py and test_futures.py: the tests pytest runs under CPython, held to the
 // same expected figures. Exits 1 when any fails.
 //
 //   node core/tests/run_pyodide.mjs [name-part ...]     only the tests whose name holds one of the parts
@@ -47,17 +47,39 @@ async function main() {
 import sys, time, traceback, json
 sys.path[:0] = ["/core", "/core/tests"]
 import numpy, scipy, pyarrow
-import test_core
+try:
+    import pytest
+except ImportError:
+    # the runtime the app ships has no pytest: the two things the tests use of it, written here
+    import builtins, contextlib, re, types
+    class approx:
+        def __init__(self, value, rel=1e-6, abs=1e-12):
+            self.value, self.rel, self.abs = value, rel, abs
+        def __eq__(self, other):
+            if isinstance(self.value, (list, tuple)):
+                return len(other) == len(self.value) and all(approx(a, self.rel, self.abs) == b for a, b in zip(self.value, other))
+            return builtins.abs(other - self.value) <= max(self.rel * builtins.abs(self.value), self.abs)
+    @contextlib.contextmanager
+    def raises(kind, match=None):
+        try:
+            yield
+        except kind as e:
+            assert match is None or re.search(match, str(e)), f"raised {e!r}, which does not say {match!r}"
+        else:
+            raise AssertionError(f"{kind.__name__} was not raised")
+    sys.modules["pytest"] = types.SimpleNamespace(approx=approx, raises=raises)
+import test_core, test_futures
 results = []
-for name in sorted(n for n in dir(test_core) if n.startswith("test_")):
-    if ONLY and not any(part in name for part in ONLY):
-        continue
-    t = time.time()
-    try:
-        getattr(test_core, name)()
-        results.append((name, True, time.time() - t, ""))
-    except BaseException:
-        results.append((name, False, time.time() - t, traceback.format_exc()))
+for module in (test_core, test_futures):
+    for name in sorted(n for n in dir(module) if n.startswith("test_")):
+        if ONLY and not any(part in name for part in ONLY):
+            continue
+        t = time.time()
+        try:
+            getattr(module, name)()
+            results.append((name, True, time.time() - t, ""))
+        except BaseException:
+            results.append((name, False, time.time() - t, traceback.format_exc()))
 json.dumps({"python": sys.version.split()[0], "numpy": numpy.__version__, "scipy": scipy.__version__,
             "pyarrow": pyarrow.__version__, "results": results})
 `);
