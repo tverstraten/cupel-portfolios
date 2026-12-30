@@ -226,6 +226,29 @@ test("a portfolio opened from a file works out to the expected figures, to the l
   assert.match(await page.textContent(id("result")), /not orders/);
 });
 
+test("what if: a person's own chances of the futures give this portfolio's withdrawal with none, with all mixed and with each alone", async () => {
+  await visit(page,"results");
+  await page.click(id("fold-whatif")+" > summary");
+  assert.equal(await page.isDisabled(id("whatif-run")), true);                 // no chance given: nothing to work out
+  assert.equal(await page.inputValue(id("whatif-chance-bust")), "");           // the release gives no chance of any future
+  await page.fill(id("whatif-chance-bust"), "50");
+  await page.fill(id("whatif-last-bust"), "4");
+  await page.fill(id("whatif-chance-price_war"), "60");
+  await page.click(id("whatif-run"));
+  await page.waitForSelector(id("whatif-result"), { timeout: 180000 });
+  assert.equal(await page.locator(id("whatif-error")).count(), 0);
+  const cells = page.locator(`${id("whatif-result")} tbody tr td[data-raw]`);
+  const none = Number(await cells.nth(0).getAttribute("data-raw")), mixed = Number(await cells.nth(1).getAttribute("data-raw"));
+  const want = EXPECTED.book.withdrawal;
+  assert.ok(Math.abs(none - want) <= 1e-9 * Math.max(1, Math.abs(want)), `no future: ${none} on the screen, ${want} is the portfolio's own`);
+  assert.notEqual(mixed, none);
+  assert.equal(await page.getAttribute(id("whatif-alone-bust"), "data-made"), "episode");
+  assert.equal(await page.getAttribute(id("whatif-alone-price_war"), "data-made"), "unstated");    // said, never simulated
+  assert.match(await page.textContent(id("whatif-alone-bust")), /year \d+/);
+  // the chances are the person's own and change nothing else: the portfolio's figures are not asked for again
+  assert.doesNotMatch(await page.textContent(id("result")), /Recalculate to update/);
+});
+
 test("a rule the portfolio breaks is said, and the portfolio is left as entered", async () => {
   await visit(page,"results");
   await page.fill(id("weight-101-CAD-0"), "60");                              // the registered accounts now hold more than they have

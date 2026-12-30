@@ -27,8 +27,8 @@ export function WhatIf({ t, f, futures, book, setBook, ready, run, answer, stale
     <div data-testid="whatif">
       <p className="mute">{t("whatif.intro", { by: 15 })}</p>
       <div className="wide"><table>
-        <thead><tr><th>{t("whatif.future")}</th><th className="n">{t("whatif.chance")}</th><th className="n">{t("whatif.first")}</th>
-          <th className="n">{t("whatif.last")}</th><th className="n">{t("whatif.years")}</th></tr></thead>
+        <thead><tr><th data-tip={t("tip.whatif.future")}>{t("whatif.future")}</th>
+          {["chance", "first", "last", "years"].map((k) => <th key={k} className="n" data-tip={t(`tip.whatif.${k}`)}>{t(`whatif.${k}`)}</th>)}</tr></thead>
         <tbody>{futures.map((x) => (
           <tr key={x.name}><td className="name" data-tip={x.about}>{x.title}</td>
             <td className="n">{number(x.name, "chance", 0, 99)}</td><td className="n">{number(x.name, "first", 1, 15)}</td>
@@ -39,8 +39,9 @@ export function WhatIf({ t, f, futures, book, setBook, ready, run, answer, stale
       {v && stale && <p className="mute">{t("whatif.stale")}</p>}
       {v && (
         <div className="wide"><table data-testid="whatif-result">
-          <thead><tr><th>{t("whatif.case")}</th><th className="n">{t("whatif.withdrawal", { ccy: v.currency ?? ccy })}</th>
-            <th className="n">{t("whatif.fall")}</th><th>{t("whatif.madeOf")}</th></tr></thead>
+          <thead><tr><th data-tip={t("tip.whatif.case")}>{t("whatif.case")}</th>
+            <th className="n" data-tip={t("tip.whatif.withdrawal")}>{t("whatif.withdrawal", { ccy: v.currency ?? ccy })}</th>
+            <th className="n" data-tip={t("tip.whatif.fall")}>{t("whatif.fall")}</th><th data-tip={t("tip.whatif.madeOf")}>{t("whatif.madeOf")}</th></tr></thead>
           <tbody>
             <tr><td>{t("whatif.none")}</td><td className="n" data-raw={v.none.withdrawal}>{f.money(v.none.withdrawal_amount)}</td>
               <td className="n">{f.pct(v.none.worst_fall, 1)}</td><td className="mute">{t("whatif.made.own", { n: v.months })}</td></tr>

@@ -455,7 +455,8 @@ export default function App() {
           country={profile.country} busy={!!busy}
           built={built?.of === bookText ? built : null} {...{mode,setMode}} switchTo={docs.switchTo}
           renderResults={editor => <Results {...{unified,editor,t,f,names,evaluate,ccy,definitions,setDefinitions,setTab,pools,book,result}}
-            stale={result && result.of !== bookText} busy={!!busy}/>}
+            stale={result && result.of !== bookText} busy={!!busy}
+            whatIf={{ futures, setBook, run: workWhatIf, answer: whatIf, stale: whatIf?.of !== bookText, ready: !!pools && !busy }}/>}
         />}
         {OPTIMIZER && profile && proposal && <Proposal {...{t,f,book,names,proposal,apply,saveNew,docs,said,ccy}}
           cancel={() => setPreview(null)}/>}
@@ -881,7 +882,7 @@ function AfterTax({ unified,t, f, r, ccy }) {
 }
 
 // --- Results: the book as entered, worked out (B4) ---------------------------------------------------------------
-function Results({ unified,editor, setTab, definitions, setDefinitions, t, f, book, pools, names, result, stale, evaluate, busy, ccy }) {
+function Results({ unified,editor, setTab, definitions, setDefinitions, t, f, book, pools, names, result, stale, evaluate, busy, ccy, whatIf }) {
   const considered = !stale && result?.considered;            // what the app chose this portfolio from, when it did
   const can = pools && book.holdings.length > 0;
   const r = !stale && result?.value, forIncome = result && JSON.parse(result.of).aim === "withdrawal";
@@ -977,9 +978,8 @@ function Results({ unified,editor, setTab, definitions, setDefinitions, t, f, bo
                   <Fan fan={r.monte_carlo.fan} format={f.money} />
                   <p className="mute">{t("res.fan.note", { paths: f.money(r.monte_carlo.paths) })}</p>
               </Fold>}
-              {futures.length > 0 && <Fold id="whatif" title={t("whatif.title")}>
-                  <WhatIf t={t} f={f} futures={futures} book={book} setBook={setBook} ready={ready} run={workWhatIf}
-                          answer={whatIf} stale={whatIf?.of !== bookText} ccy={ccy} />
+              {whatIf.futures.length > 0 && <Fold id="whatif" title={t("whatif.title")}>
+                  <WhatIf t={t} f={f} book={book} ccy={ccy} {...whatIf} />
               </Fold>}
               {r.correlations?.length > 1 && <Fold id="correlations" title={t("work.corr")}>
                 <p className="mute">{t("work.corrNote")}</p>
