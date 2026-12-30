@@ -1,4 +1,5 @@
-import { useState, useRef } from "react";
+import { useState, useRef, useEffect } from "react";
+import { Btn } from "./Flyover.jsx";
 import { gradeRank } from "./lib/search.js";
 
 export function preference(key, fallback = false) {
@@ -22,19 +23,6 @@ export function Fold({ id, title, children, initial = false }) {
   </details>;
 }
 
-export function SaveScenario({ t, save, book, result }) {
-  const [name, setName] = useState("");
-  const [saved, setSaved] = useState(false);
-  return <form data-tip={t("work.tipSave")} className="row" onSubmit={async e => {
-    e.preventDefault();
-    if (await save(name.trim(), book, result)) { setSaved(true); setName(""); }
-  }}>
-    <label>{t("work.name")}<input required value={name} maxLength={80} onChange={e => {setSaved(false); setName(e.target.value);}} data-testid="scenario-name"/></label>
-    <button disabled={!name.trim()} data-testid="scenario-save">{t("work.save")}</button>
-    {saved && <span className="good" role="status">{t("work.saved")}</span>}
-  </form>;
-}
-
 function weights(book) {
   const sums = new Map();
   for (const h of book.holdings) sums.set(h.run, (sums.get(h.run) ?? 0) + h.weight);
@@ -51,72 +39,115 @@ function Allocations({ t, f, names, entries }) {
   </table></div>;
 }
 
-export function Optimizer({ t, f, book, catalogue, names, busy, run, preview, clear, apply, save, said }) {
-  const [all, setAll] = useState(true);
-  const [aim, setAim] = useState("withdrawal");
-  const [grade, setGrade] = useState("B");
-  const [cap, setCap] = useState(20);
-  const [dd, setDd] = useState(25);
-  const enough = all || weights(book).size >= 2;
-  const start = () => {
-    const limits = { drawdown: aim === "cagr_dd" ? dd / 100 : 0.25 };
-    if (all) {
-      limits.cap = cap / 100;
-      if (grade !== "B") limits.runs = catalogue.filter(r => gradeRank(r.evidence ?? r.grade) >= gradeRank(grade)).map(r => r.run_id);
-    }
-    run(aim, all, limits, grade);
+export function Generation({t,f,book,catalogue,setBook,ready,busy,building,viewCurrent,balance,build}) {
+  const {grade="B",cap=20,dd=25,aim=book.aim === "cagr_dd" ? "cagr_dd" : "withdrawal"} = book.generation ?? {};
+  const change = patch => setBook({...book,generation:{grade,cap,dd,aim,...patch}});
+  const growth = aim === "cagr_dd";
+  const valid = cap >= 1 && cap <= 100 && (!growth || (dd >= 1 && dd <= 99));
+  const generate = () => {
+    const limits = {cap:cap/100,drawdown:growth ? dd/100 : 0.25};
+    if (grade !== "B") limits.runs = catalogue.filter(r => gradeRank(r.evidence ?? r.grade) >= gradeRank(grade)).map(r => r.run_id);
+    build(aim,true,limits,grade);
   };
-  const r = preview?.result.value;
-  const conversions = preview?.book.accounts.filter(a => a.convert > 0) ?? [];
-  return <div className="optimizer" data-testid="optimizer">
-    <h3 data-tip={t("tip.auto")}>{t("auto.title")}</h3>
-    <fieldset disabled={busy} onChange={clear}>
-      <div className="row">
-        <label data-tip={t("tip.auto")}>{t("work.universe")}<select value={all ? "all" : "held"} data-testid="universe" onChange={e => {
-          setAll(e.target.value === "all"); setAim("withdrawal");
-        }}><option value="all">{t("work.all")}</option><option value="held">{t("opt.title")}</option></select></label>
-        <label data-tip={all ? t("tip.auto.aim") : t("tip.opt.builder")}>{t("opt.builder")}
-          <select value={aim} onChange={e => setAim(e.target.value)} data-testid={all ? "auto-aim" : "opt-builder"}>
-            {all ? <><option value="withdrawal">{t("auto.aim.withdrawal")}</option><option value="cagr_dd">{t("auto.aim.cagr_dd")}</option></>
-              : ["withdrawal","sortino","cagr_dd","equal"].map(k => <option key={k} value={k}>{t(`builder.${k}`)}</option>)}
-          </select></label>
-        {all && <>
-          <label data-tip={t("work.gradeTip")}>{t("work.grade")}<select value={grade} onChange={e => setGrade(e.target.value)} data-testid="grade-limit">
+  return <div className="quick-build">
+    <div className="generation-options">
+      <label data-tip={t("tip.auto.aim")}>{t("quick.goal")}{" "}
+        <select value={aim} disabled={busy} onChange={e => change({aim:e.target.value})} data-teach="generate" data-testid="quick-aim">
+          <option value="withdrawal">{t("quick.income")}</option>
+          <option value="cagr_dd">{t("quick.growth")}</option>
+        </select>
+      </label>
+      <p>{growth ? t("quick.growthNote") : t("quick.incomeNote",{years:book.years})}</p>
+      <Fold id="limits" title={<span data-tip={t("tip.auto")}>{t("quick.custom")} · {grade} · {f.pct(cap/100)}{growth && " · "+f.pct(dd/100)}</span>}>
+        <fieldset disabled={busy} className="row">
+
+          <label data-tip={t("work.gradeTip")}>{t("work.grade")}<select value={grade} onChange={e => change({grade:e.target.value})} data-testid="grade-limit">
             {["B","B+","A","A+","A++","A+++"].map(g => <option key={g}>{g}</option>)}</select></label>
-          <label data-tip={t("work.capTip")}>{t("work.cap")}<input type="number" min="1" max="100" value={cap} onChange={e => setCap(+e.target.value)} data-testid="cap-limit"/></label>
-        </>}
+          <label data-tip={t("work.capTip")}>{t("work.cap")}<input type="number" min="1" max="100" value={cap} onChange={e => change({cap:+e.target.value})} data-testid="cap-limit"/></label>
+
+        {aim === "cagr_dd" && <label data-tip={t("tip.opt.maxdd")}>{t("opt.maxdd")}<input type="number" min="1" max="99" value={dd} onChange={e => change({dd:+e.target.value})} data-testid="dd-limit"/></label>}
+        </fieldset>
+        <p>{t("auto.intro")}</p>
+      </Fold>
+    </div>
+    <div className="quick-action">
+      <Btn data-testid="quick-build" disabled={!ready || !valid} tip={t("quick.tip")} onClick={generate}>
+        {building ? t("quick.busy") : t("quick.build")}
+      </Btn>
+      {balance <= 0 && <small>{t("quick.balance")}</small>}
+      {!!book.holdings.length && <button className="text-action" disabled={!ready} data-tip={t("tip.nav.results")} onClick={viewCurrent}>{t("quick.current")}</button>}
+    </div>
+  </div>;
+}
+
+export function Optimizer({t,book,busy,run}) {
+  const [aim,setAim] = useState("withdrawal");
+  const [dd,setDd] = useState(25);
+  const enough = weights(book).size >= 2;
+  return <div className="optimizer" data-testid="optimizer">
+    <fieldset disabled={busy}>
+      <div className="row">
+        <label data-tip={t("tip.opt.builder")}>{t("opt.builder")}
+          <select value={aim} onChange={e => setAim(e.target.value)} data-testid={"opt-builder"}>
+            {["withdrawal","sortino","cagr_dd","equal"].map(k => <option key={k} value={k}>{t(`builder.${k}`)}</option>)}
+          </select></label>
         {aim === "cagr_dd" && <label data-tip={t("tip.opt.maxdd")}>{t("opt.maxdd")}<input type="number" min="1" max="99" value={dd} onChange={e => setDd(+e.target.value)} data-testid="dd-limit"/></label>}
       </div>
-      <p className="mute" data-tip={t("tip.opt")}>{all ? t("auto.intro") : t("opt.intro")}</p>
-      {!enough && <p>{t("work.two")}</p>}
-      <button disabled={!enough || (all && !(cap >= 1 && cap <= 100)) || (aim === "cagr_dd" && !(dd >= 1 && dd <= 99))}
-        data-tip={all ? t("tip.auto.build") : t("tip.opt.run")} onClick={start} data-testid={all ? "auto-build" : "opt-run"}>{all ? t("auto.build") : t("opt.run")}</button>
+      <p data-tip={t("tip.opt")}>{enough ? t("opt.intro") : t("work.two")}</p>
+      <button data-tip={t("tip.opt.run")} data-testid="opt-run" disabled={!enough || (aim === "cagr_dd" && !(dd >= 1 && dd <= 99))}
+        onClick={() => run(aim,false,{drawdown:dd/100})}>{t("edit.optimize")}</button>
     </fieldset>
-    {(busy || preview) && said.length > 0 && <Fold id="log" title={t("work.log")}><pre data-testid="opt-said">{said.join("\n")}</pre></Fold>}
-    {preview && <div data-testid={all ? "auto-built" : "opt-found"}>
-      <h3 data-tip={t("work.previewTip")}>{t("work.preview")}</h3>
-      <p>{t("auto.built", { n: weights(preview.book).size })}</p>
+  </div>;
+}
+
+export function Proposal({t,f,book,names,proposal:preview,apply,saveNew,docs,said,ccy,cancel}) {
+  const dialog = useRef(null);
+  useEffect(() => { dialog.current.showModal(); dialog.current.scrollTop = 0; },[]);
+  const [name,setName] = useState(() => docs.unique(docs.currentName));
+  const [failed,setFailed] = useState(false);
+  const all = preview.result.search.all;
+  const current = preview.current;
+  const row = (label,a,b,format) => <tr><th>{label}</th><td className="n">{a == null ? "—" : format(a)}</td><td className="n">{b == null ? "—" : format(b)}</td></tr>;
+  const r = preview?.result.value;
+  const conversions = preview?.book.accounts.filter(a => a.convert > 0) ?? [];
+  return <dialog className="proposal" ref={dialog} aria-labelledby="proposal-title" onCancel={e => {e.preventDefault(); if (!docs.working) cancel();}}>
+    <div data-testid={all ? "auto-built" : "opt-found"} data-withdrawal={r.withdrawal} data-tip={t("proposal.compareTip")}>
+      <h2 id="proposal-title">{all ? t("quick.preview") : t("work.preview")}</h2>
+      <p>{t("quick.protect")}</p>
+      {!current && <p>{t("proposal.missing")}</p>}
+      <table><thead><tr><th/><th className="n">{t("work.current")}</th><th className="n">{t("work.proposed")}</th></tr></thead>
+      <tbody>
+        {row(t("work.income"),current?.withdrawal_amount,r.withdrawal_amount,x => f.money(x)+" "+ccy)}
+        {row(t("res.cagr"),current?.cagr,r.cagr,x => f.pct(x))}
+        {row(t("res.drawdown"),current?.max_drawdown,r.max_drawdown,x => f.pct(x))}
+        {row(t("nav.strategies"),weights(book).size,weights(preview.book).size,String)}
+      </tbody></table>
       <p className="label">{t("opt.note")} {t("work.risk")}</p>
       {preview.left_out?.length > 0 && <p className="notice" data-testid="opt-left-out">{t("opt.leftOut", { list: preview.left_out.map(j => j.name + " " + j.tradable_from).join(", ") })}</p>}
       {conversions.length > 0 && <p className="notice" data-testid="opt-convert">{t("book.convertTodo", {list: conversions.map(a => t("book.convertOne",{amount:f.money(a.convert),ccy:"CAD",name:a.name})).join(", ")})}</p>}
       {preview.result.considered?.overfitting != null && <p>{t("work.overfit")} · {f.pct(preview.result.considered.overfitting,0)}</p>}
       {r.breaks?.map((b,i) => <p key={i} className="bad">{b.what}</p>)}
-      <div className="tiles">
-        <div>{t("res.withdrawal")} <strong data-testid="opt-withdrawal" data-raw={r.withdrawal}>{f.pct(r.withdrawal)}</strong></div>
-        <div>{t("res.cagr")} <strong>{f.pct(r.cagr)}</strong></div>
-        <div>{t("res.drawdown")} <strong>{f.pct(r.max_drawdown)}</strong></div>
+      <Fold id="changes" title={t("book.holdings")}>
+        <Allocations {...{t,f,names}} entries={[{id:0,name:t("work.current"),book},{id:1,name:t("work.proposed"),book:preview.book}]}/>
+      </Fold>
+      {said.length > 0 && <Fold id="log" title={t("work.log")}><pre data-testid="opt-said">{said.join("\n")}</pre></Fold>}
+      <p className="mute">{t("proposal.local")}</p>
+      <label>{t("proposal.name")} <input data-testid="proposal-name" value={name} onChange={e => setName(e.target.value)}/></label>
+      {docs.taken(name.trim()) && <p className="bad">{t("work.full")}</p>}
+      {failed && <p className="bad">{t("proposal.failed")}</p>}
+      <div className="row">
+        <button autoFocus className="text-action" disabled={docs.working} data-tip={t("proposal.cancelTip")} data-testid="quick-dismiss" onClick={cancel}>{t("work.cancel")}</button>
+        <button data-tip={t("proposal.local")} data-testid="save-new" disabled={docs.working || !name.trim() || docs.taken(name.trim())} onClick={async () => {if (!await saveNew(name.trim())) setFailed(true);}}>{t("proposal.new")}</button>
+        <button className="secondary" disabled={docs.working} data-tip={t("proposal.replaceTip")} data-testid="opt-use" onClick={apply}>{t("opt.use")}</button>
       </div>
-      <Allocations {...{t,f,names}} entries={[{id:0, name:t("work.current"), book}, {id:1, name:t("work.proposed"), book:preview.book}]}/>
-      <SaveScenario {...{t,save}} book={preview.book} result={preview.result}/>
-      <button disabled={busy} data-tip={t("tip.opt.use")} onClick={apply} data-testid="opt-use">{t("opt.use")}</button>
-    </div>}
-  </div>;
+    </div>
+  </dialog>;
 }
 
 // Store only the comparison data. Reopening a copy runs against the current release.
-export function snapshot(id, name, book, result) {
+export function snapshot(result) {
   const { as_of, first_day, last_day, withdrawal_amount, cagr, max_drawdown, figures, curve, breaks } = result.value;
-  return { id, name, book, as_of, first_day, last_day, withdrawal_amount, cagr, max_drawdown,
+  return { as_of, first_day, last_day, withdrawal_amount, cagr, max_drawdown,
     afterTax:result.value.after_tax?.withdrawal_amount, under: figures.under_days, breaks, curve, considered: result.considered, search: result.search };
 }
 
@@ -149,7 +180,7 @@ export function Compare({ t, f, items, current, names, open, remove, duplicate, 
   const [sort,setSort] = useState("name");
   const [hidden,setHidden] = useState([]);
   const metrics = { name:t("work.name"), cagr:t("res.cagr"), max_drawdown:t("res.drawdown"), withdrawal_amount:t("work.income"), under:t("res.underWater") };
-  const entries = [...(current ? [current] : []), ...items].map((x,i) => ({...x, color: ["#146660","#b3530b","#5745ab","#2078b5","#ae387a"][i] ?? "hsl(" + i*137%360 + " 60% 38%)"}));
+  const entries = [...(current ? [current] : []), ...items.filter(x => x.curve)].map((x,i) => ({...x, color: ["#146660","#b3530b","#5745ab","#2078b5","#ae387a"][i] ?? "hsl(" + i*137%360 + " 60% 38%)"}));
   entries.sort((a,b) => sort === "name" ? a.name.localeCompare(b.name) : (b[sort] ?? -Infinity) - (a[sort] ?? -Infinity));
   const shown = entries.filter(x => !hidden.includes(x.id));
   const unit = x => x.book.country === "CA" ? "CAD" : "USD";
@@ -171,6 +202,11 @@ export function Compare({ t, f, items, current, names, open, remove, duplicate, 
     <p className="mute">{t("work.compareTip")}</p>
     {!current && <p className="label">{t("work.recalculate")}</p>}
     {new Set(entries.map(unit)).size > 1 && <p className="notice">{t("work.mixed")}</p>}
+    {items.filter(x => !x.curve).map(x => <div className="row" key={x.id}>
+      <span>{x.name} · {t("proposal.missing")}</span>
+      <button disabled={busy} onClick={() => open(x)}>{t("work.open")}</button>
+      <button disabled={busy} onClick={() => confirm(x,false)}>{t("hold.remove")}</button>
+    </div>)}
     {!items.length && <p>{t("work.empty")}</p>}
     {!!entries.length && <>
       <h3>{t("work.before")}</h3>

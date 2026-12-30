@@ -1,0 +1,38 @@
+.holdings-layout {margin-left:auto}
+.holdings-layout select {padding:5px 9px}
+.unified {margin-top:16px;font-size:14px}
+.holdings-tools,.holdings-tabs,.holdings-weight,.holdings-name,.allocation-line {display:flex;align-items:center;gap:12px}
+.holdings-tools {margin:12px 0;flex-wrap:wrap}
+.holdings-tools .mute {font-size:13px;flex:1 1 240px}
+.holdings-tools label {font-size:13px;font-weight:600}
+.holdings-tabs {background:#eef2f1;gap:2px;flex-wrap:wrap;border-radius:10px;padding:4px;margin-right:auto}
+.holdings-tabs button {background:transparent;color:#425958;padding:7px 12px;border:0;font-weight:550}
+.holdings-tabs button[aria-pressed=true] {background:white;box-shadow:0 1px 4px #102e2726;color:#125244}
+.holdings-tabs button:hover {background:white}
+.holdings-scroll {overflow:auto;max-height:62vh;border:1px solid var(--border);border-radius:11px}
+.holdings-scroll table {border-collapse:separate;border-spacing:0;margin:0;font-size:14px}
+.holdings-scroll th,.holdings-scroll td {white-space:nowrap;padding:8px 12px;background:white;font-variant-numeric:tabular-nums}
+.holdings-scroll th {position:sticky;top:0;z-index:2;background:#f3f7f6}
+.holdings-scroll tr:not(.allocation)>:first-child {position:sticky;left:0;z-index:1;box-shadow:1px 0 #e6eae9}
+.holdings-scroll thead tr>:first-child {z-index:3}
+.holdings-scroll tfoot td {font-weight:650;background:#f3f7f6;border-bottom:0}
+.holdings-scroll tr.open td,.holdings-scroll tr:not(.allocation):hover td {background:#f1f8f6}
+.holdings-scroll .pool-row td {background:#deede8;font-weight:600}
+.holdings-name {border:0;white-space:normal;text-align:left;width:100%;min-width:195px;max-width:320px;padding:0;background:transparent;font-size:14px;gap:9px;line-height:1.35;color:var(--strong)}
+.holdings-name:hover {background:transparent;color:var(--highlight);text-decoration:underline}
+.holdings-name>span:first-child {color:var(--highlight);font-size:17px}
+.holdings-scroll small {display:block;color:var(--muted);font-size:12px;font-weight:400;margin-top:3px}
+.holdings-weight {justify-content:flex-end;gap:10px}
+.holdings-weight i {width:84px;height:7px;background:#dde9e6;border-radius:4px;overflow:hidden;margin-right:auto}
+.holdings-weight b {background:#288271;height:100%;display:block;border-radius:4px}
+.holdings-scroll .allocation td {padding:0 15px;background:#f6f9f8;white-space:normal}
+.allocation-line {flex-wrap:wrap;padding:12px 4px;gap:12px 22px;position:sticky;left:14px;width:calc(100% - 8px);max-width:min(1010px,80vw)}
+.allocation-line + .allocation-line {border-top:1px solid var(--border)}
+.allocation-line label {display:grid;gap:3px;color:var(--muted);font-size:12px}
+.allocation-line input[type=number] {width:90px;background:white}
+.allocation-line .text-action {margin-left:auto;color:#983424}
+.sensitivity {display:flex;gap:18px;flex-wrap:wrap;text-align:right}
+.holdings-picker {width:min(610px,80vw);max-width:85vw}
+.holdings-picker>div:first-of-type {display:grid;grid-template-columns:repeat(auto-fit,minmax(178px,1fr));gap:10px}
+.holdings-picker label {display:flex;align-items:center;gap:8px;font-size:14px}
+.holdings-picker .row {margin-top:20px}

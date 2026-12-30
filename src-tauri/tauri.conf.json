@@ -1,6 +1,6 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
-  "productName": "Cupel",
+  "productName": "Cupel Portfolios",
   "version": "0.1.0",
   "identifier": "ca.cupel.app",
   "build": {
@@ -13,7 +13,7 @@
     "windows": [
       {
         "label": "main",
-        "title": "Cupel",
+        "title": "Cupel Portfolios",
         "width": 1180,
         "height": 860,
         "minWidth": 760,

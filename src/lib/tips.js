@@ -4,11 +4,10 @@
 // explains the same thing (cupel's web/lib/columns.js and headings.js), it is said the same way here.
 export const TIPS = {
   en: {
-    "tip.nav.compare": "Compare saved scenarios on this device.",
-    "tip.nav.allocation": "Inspect and edit portfolio weights.",
+    "tip.nav.compare": "Compare portfolios on this device.",
     "tip.nav.strategies": "Browse, filter and add strategies.",
-    "tip.nav.book": "Edit balances, account types and calculation settings.",
-    "tip.nav.results": "What your portfolio would have done in the past, and what yearly income it might support.",
+    "tip.nav.book": "Set your accounts, objective and limits, then generate a portfolio.",
+    "tip.nav.results": "Review your portfolio and edit holdings or weights.",
     "tip.nav.data": "How recent the app's market data is, and a test that the app's calculations are working properly.",
     "tip.nav.account": "Which Cupel account you are signed in with, and where to sign out.",
     "tip.lang": "The language of the app. Your portfolio is not affected.",
@@ -35,8 +34,6 @@ export const TIPS = {
     "tip.book.name": "Any name you like. It is used as the file's name when you save.",
     "tip.book.country": "The country your accounts are in. It decides which kinds of account you can add and how tax is estimated. Changing it starts an empty portfolio.",
     "tip.book.export": "Saves this portfolio (accounts, settings and strategies) as a file where you choose, for a backup or another computer. The app also remembers your current portfolio by itself.",
-    "tip.book.import": "Opens a portfolio you saved earlier. It replaces the one on the screen, so save that first if you want to keep it.",
-    "tip.book.new": "Starts again with an empty portfolio. The one on the screen is cleared, so save it first if you want to keep it.",
 
     "tip.accounts": "List each investment account you want the portfolio to cover, with what is in it today. The app needs this because each kind of account has its own rules and its own tax.",
     "tip.acct.name": "What you call the account, such as \"My TFSA\". Each account needs a different name.",
@@ -45,7 +42,7 @@ export const TIPS = {
     "tip.acct.usd": "How much of that balance is held in US dollars, written as its value in Canadian dollars. US strategies use this part, and what is converted to US dollars. Leave 0 if there is none.",
     "tip.acct.collateral": "Tick this if your broker counts this account when deciding how much your margin account may borrow. Your broker can tell you. If you do not borrow, leave it empty.",
     "tip.acct.remove": "Takes this account out of the portfolio. Nothing happens to the real account.",
-    "tip.acct.add": "Adds a line for another account. It starts with a made-up balance of 100,000: put in your own.",
+    "tip.acct.add": "Adds another account row. Enter the balance in your portfolio currency.",
 
     "tip.book.buyingPower": "How much your margin account can buy in all: its own money plus what your broker will lend. Your broker's site shows it, usually as \"buying power\". Leave 0 if you do not borrow.",
     "tip.book.margin": "This setting allows the model to borrow within the buying power you enter. Borrowing can increase both gains and losses and incurs interest.",
@@ -66,10 +63,8 @@ export const TIPS = {
     "tip.pools": "Your accounts added up into groups that follow the same rules: by currency, and by whether they may borrow. Accounts in the same group hold the same strategies.",
     "tip.pool.row": "One group of your accounts, how much money is in it, and how much of your total that is.",
 
-    "tip.auto": "The full search uses eligible strategies from the current data release. The existing holdings search adjusts weights within your list.",
+    "tip.auto": "Generate a portfolio from eligible strategies in Setup. Optimize weights uses only the strategies you already hold.",
     "tip.auto.aim": "Choose the mathematical objective for this historical search.",
-    "tip.auto.build": "Calculate a preview locally. You can stop the search at any time.",
-    "tip.auto.results": "Goes to the Results page, where the new portfolio has been worked out.",
     "tip.auto.undo": "Removes the strategies the app chose and brings back the ones you had before.",
 
     "tip.holdings": "The strategies in your portfolio now, and how much of your money each one gets.",
@@ -127,7 +122,7 @@ export const TIPS = {
     "tip.cat.col.sleeve": "The currency the strategy trades in. CAD strategies hold investments listed in Canada; USD strategies hold those listed in the US.",
     "tip.cat.col.grade": "How strong the evidence is that the strategy really beats simply holding index funds, judged on the years after it was published. A: strong. B: some support. C: not proven. D: the evidence is against it. It is not a measure of how much it earned.",
     "tip.cat.col.cagr": "How much the strategy grew in an average year of its test, before tax. At 7% a year, money doubles in about ten years. Past growth is not a promise.",
-    "tip.cat.add": "Starts at 10% of this group’s money. Edit the weight in Allocation. “Added” means it is already there.",
+    "tip.cat.add": "Adds 10% of the group’s money. Adjust the weight in Results. “Added” means it is already there.",
 
     "tip.res": "How your portfolio would have done if you had held it, unchanged, through the past. The strategies were chosen knowing how things turned out, so expect less in the future.",
     "tip.res.evaluate": "Calculates everything on this page for your portfolio as it is now. Press it again after you change something.",
@@ -197,14 +192,12 @@ export const TIPS = {
     "tip.opt.builder": "What the mix should be best at: the largest yearly income, the most return for the bad days, the most growth with a limit on losses, or simply the same amount in each.",
     "tip.opt.maxdd": "The biggest loss you would accept, from a high point to the next low point. Mixes that fell further than this in the past are ruled out.",
     "tip.opt.run": "Calculate a preview without changing your holdings.",
-    "tip.opt.use": "Puts these amounts in your portfolio, replacing the ones there now.",
   },
   fr: {
-    "tip.nav.compare": "Comparer les scénarios enregistrés sur cet appareil.",
-    "tip.nav.allocation": "Examiner et modifier les pondérations.",
+    "tip.nav.compare": "Comparer les portefeuilles sur cet appareil.",
     "tip.nav.strategies": "Parcourir, filtrer et ajouter des stratégies.",
-    "tip.nav.book": "Modifier les soldes, les types de comptes et les paramètres.",
-    "tip.nav.results": "Ce que votre portefeuille aurait fait dans le passé, et le revenu annuel qu'il pourrait soutenir.",
+    "tip.nav.book": "Définissez vos comptes, votre objectif et vos limites, puis générez un portefeuille.",
+    "tip.nav.results": "Consultez votre portefeuille et modifiez les positions ou les pondérations.",
     "tip.nav.data": "La date des données de marché de l'application, et un test qui vérifie que ses calculs fonctionnent bien.",
     "tip.nav.account": "Le compte Cupel avec lequel vous êtes connecté, et l'endroit où vous déconnecter.",
     "tip.lang": "La langue de l'application. Votre portefeuille n'est pas touché.",
@@ -231,8 +224,6 @@ export const TIPS = {
     "tip.book.name": "Le nom que vous voulez. Il sert de nom au fichier quand vous enregistrez.",
     "tip.book.country": "Le pays de vos comptes. Il décide des types de comptes que vous pouvez ajouter et de l'estimation des impôts. Le changer commence un portefeuille vide.",
     "tip.book.export": "Enregistre ce portefeuille (comptes, réglages et stratégies) dans un fichier, là où vous voulez, comme copie de sûreté ou pour un autre ordinateur. L'application garde aussi d'elle-même votre portefeuille actuel.",
-    "tip.book.import": "Ouvre un portefeuille déjà enregistré. Il remplace celui qui est à l'écran : enregistrez-le d'abord si vous voulez le garder.",
-    "tip.book.new": "Recommence avec un portefeuille vide. Celui qui est à l'écran est effacé : enregistrez-le d'abord si vous voulez le garder.",
 
     "tip.accounts": "Inscrivez chaque compte de placement que le portefeuille doit couvrir, avec ce qu'il contient aujourd'hui. Chaque type de compte a ses propres règles et ses propres impôts.",
     "tip.acct.name": "Le nom que vous donnez au compte, comme « Mon CELI ». Chaque compte doit avoir un nom différent.",
@@ -241,7 +232,7 @@ export const TIPS = {
     "tip.acct.usd": "La partie de ce solde détenue en dollars américains, exprimée en dollars canadiens. Les stratégies américaines utilisent cette partie, et ce qui est converti en dollars américains. Laissez 0 s'il n'y en a pas.",
     "tip.acct.collateral": "Cochez si votre courtier tient compte de ce compte pour décider combien votre compte sur marge peut emprunter. Votre courtier peut vous le dire. Si vous n'empruntez pas, laissez vide.",
     "tip.acct.remove": "Retire ce compte du portefeuille. Rien n'arrive au vrai compte.",
-    "tip.acct.add": "Ajoute une ligne pour un autre compte. Elle commence avec un solde fictif de 100 000 : entrez le vôtre.",
+    "tip.acct.add": "Ajoute une ligne de compte. Saisissez le solde dans la devise du portefeuille.",
 
     "tip.book.buyingPower": "Tout ce que votre compte sur marge peut acheter : son propre argent plus ce que votre courtier prête. Le site de votre courtier l'indique, souvent sous « pouvoir d'achat ». Laissez 0 si vous n'empruntez pas.",
     "tip.book.margin": "Ce réglage permet au modèle d’emprunter dans les limites du pouvoir d’achat saisi. L’emprunt peut amplifier les gains et les pertes et entraîne des intérêts.",
@@ -262,10 +253,8 @@ export const TIPS = {
     "tip.pools": "Vos comptes réunis en groupes qui suivent les mêmes règles : selon la devise et le droit d'emprunter. Les comptes d'un même groupe détiennent les mêmes stratégies.",
     "tip.pool.row": "Un groupe de vos comptes, l'argent qu'il contient et sa part de votre total.",
 
-    "tip.auto": "La recherche complète utilise les stratégies admissibles des données actuelles. La recherche parmi les positions existantes ajuste leurs poids.",
+    "tip.auto": "Générez un portefeuille à partir des stratégies admissibles dans Configuration. L’optimisation des pondérations utilise uniquement vos positions actuelles.",
     "tip.auto.aim": "Choisissez l’objectif mathématique de cette recherche historique.",
-    "tip.auto.build": "Calculer un aperçu localement. Vous pouvez arrêter la recherche à tout moment.",
-    "tip.auto.results": "Va à la page Résultats, où le nouveau portefeuille est déjà calculé.",
     "tip.auto.undo": "Retire les stratégies choisies par l'application et ramène celles que vous aviez.",
 
     "tip.holdings": "Les stratégies actuelles de votre portefeuille et la part de votre argent que reçoit chacune.",
@@ -323,7 +312,7 @@ export const TIPS = {
     "tip.cat.col.sleeve": "La devise dans laquelle la stratégie négocie. Les stratégies CAD détiennent des placements cotés au Canada ; les stratégies USD, des placements cotés aux États-Unis.",
     "tip.cat.col.grade": "La force des preuves que la stratégie fait vraiment mieux que de simples fonds indiciels, jugée sur les années suivant sa publication. A : fortes. B : un certain appui. C : non prouvé. D : les preuves sont contre elle. Ce n'est pas une mesure de ce qu'elle a rapporté.",
     "tip.cat.col.cagr": "La croissance de la stratégie dans une année moyenne de son test, avant impôts. À 7 % par an, l'argent double en dix ans environ. La croissance passée n'est pas une promesse.",
-    "tip.cat.add": "Commence à 10 % de l’argent de ce groupe. Modifiez la part dans Répartition. « Ajoutée » indique qu’elle y figure déjà.",
+    "tip.cat.add": "Ajoute 10 % du montant du groupe. Ajustez le poids dans Résultats. « Ajoutée » indique que la stratégie y figure déjà.",
 
     "tip.res": "Ce que votre portefeuille aurait fait si vous l'aviez détenu, sans rien changer, dans le passé. Les stratégies ont été choisies en connaissant la suite : attendez-vous à moins à l'avenir.",
     "tip.res.evaluate": "Calcule toute cette page pour votre portefeuille tel qu'il est maintenant. Appuyez de nouveau après un changement.",
@@ -393,6 +382,5 @@ export const TIPS = {
     "tip.opt.builder": "Ce que la combinaison doit faire le mieux : le plus grand revenu annuel, le plus de rendement pour les mauvais jours, la plus forte croissance avec une limite de perte, ou simplement la même part dans chacune.",
     "tip.opt.maxdd": "La plus grosse perte que vous accepteriez, d'un sommet au creux suivant. Les combinaisons qui ont baissé davantage dans le passé sont écartées.",
     "tip.opt.run": "Calculer un aperçu sans modifier vos positions.",
-    "tip.opt.use": "Met ces parts dans votre portefeuille à la place des parts actuelles.",
   },
 };

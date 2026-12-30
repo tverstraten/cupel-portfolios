@@ -1,3 +1,4 @@
+import { createPortal } from "react-dom";
 // The flyover: the words of a thing's data-tip (src/lib/tips.js), shown beside it when the pointer rests on it or the
 // keyboard reaches it, and taken away by leaving it, Escape, a press, or scrolling. One of these serves every screen. A
 // button that may be switched off sits in a span holding its data-tip (Btn): a disabled button tells the page nothing of
@@ -33,7 +34,13 @@ export function Flyover() {
     // the page moved under a resting pointer: its next move, though it enters nothing, asks for the words again
     const scroll = () => { hide(); scrolled = true; };
     const move = (e) => { if (scrolled) over(e); };
-    const focus = (e) => { if (keyboard) show(e.target.closest?.("[data-tip]"), 0, e.target); };
+    const focus = ({target}) => {
+      if (!keyboard) return;
+      // Tab can scroll the focused control into view before the next paint.
+      requestAnimationFrame(() => {
+        if (keyboard && document.activeElement === target) show(target.closest("[data-tip]"), 0, target);
+      });
+    };
     const key = (e) => { keyboard = e.key === "Tab"; if (!keyboard) hide(); };
     const out = (e) => { if (!e.relatedTarget) hide(); };
     const events = [["mouseover", over], ["mouseout", out], ["focusin", focus], ["keydown", key], ["mousedown", hide], ["mousemove", move], ["scroll", scroll, true]];
@@ -49,6 +56,8 @@ export function Flyover() {
     setPlace({ left, top: below ? b.bottom + GAP : Math.max(GAP, b.top - GAP - height) });
   }, [at]);
   if (!at) return null;
-  return <div ref={box} id="flyover" role="tooltip" className="flyover" data-testid="flyover"
+  const tip = <div ref={box} id="flyover" role="tooltip" className="flyover" data-testid="flyover"
               style={place ?? { left: 0, top: 0, visibility: "hidden" }}>{at.text}</div>;
+  const modal = document.querySelector("dialog[open]");
+  return modal ? createPortal(tip, modal) : tip;
 }

@@ -6,8 +6,24 @@ import { inTauri } from "./store.js";
 // a portfolio's name as a file name: without what Windows or macOS refuses in one
 export const fileName = (name) => `${(name ?? "").replace(/[\\/:*?"<>|\u0000-\u001f]/g, " ").replace(/\s+/g, " ").replace(/[ .]+$/, "").trim() || "cupel"}.cupel-book.json`;
 
-export async function saveFile(name, text) {
+// Native paths are granted by the system picker only for this session.
+// The stored display path alone is never authority to overwrite a file.
+export async function openPortfolio() {
+  const { open } = await import("@tauri-apps/plugin-dialog");
+  const at = await open({ multiple:false, directory:false, filters:[{name:"Cupel", extensions:["json"]}] });
+  if (!at) return null;
+  const text = await (await import("@tauri-apps/plugin-fs")).readTextFile(at);
+  return { at, text };
+}
+
+export async function saveFile(name, text, target = null) {
   if (inTauri()) {
+    if (target) {
+      const fs = await import("@tauri-apps/plugin-fs");
+      if (await fs.readTextFile(target.at) !== target.text) throw new Error("file.other");
+      await fs.writeTextFile(target.at, text);
+      return target.at;
+    }
     const { save } = await import("@tauri-apps/plugin-dialog");
     const at = await save({ defaultPath: name, filters: [{ name: "Cupel", extensions: ["json"] }] });
     if (!at) return null;

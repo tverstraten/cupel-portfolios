@@ -6,9 +6,9 @@ import { Btn } from "./Flyover.jsx";
 
 // the steps of each task, in order: the core's own names for its steps (core/cupel_core/pick.py, evaluate.py), and the app's
 export const STEPS = {
-  build: ["data", "compare", "choose", "weights", "figures", "each"],
+  build: ["data", "compare", "choose", "weights", "figures", "each", "baseline"],
   evaluate: ["data", "figures", "each"],
-  optimize: ["data", "weights"],
+  optimize: ["data", "weights", "figures", "each", "baseline"],
   check: ["check"],
   sync: ["data", "read"],
   folder: ["read"],

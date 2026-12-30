@@ -96,7 +96,7 @@ test("signing in, then the data arriving by itself and the self-check, in the re
   await page.waitForSelector(id("tab-book"), { timeout: 30000 });
   // nothing more is pressed: the release comes by itself, checked part by part, and the self-check runs
   await fetched();
-  await page.click(id("tab-data"));
+  await visit(page,"data");
   await page.waitForSelector(id("check-pass"), { timeout: 180000 });
   assert.match(await page.textContent(id("data-state")), /release 1, 14 strategy runs/);
   // its files are in its own data folder: the release, and who signed in
@@ -112,11 +112,13 @@ test("signing in, then the data arriving by itself and the self-check, in the re
 });
 
 test("a portfolio works out to the expected figures in the real program, and is kept on this machine", { skip }, async () => {
-  await page.click(id("tab-book"));
+  await visit(page,"book");
   await page.setInputFiles(id("book-file"), { name: "b.json", mimeType: "application/json",
                                               buffer: Buffer.from(JSON.stringify({ kind: "cupel-book", version: 1, book: { ...BOOK, name: "Ours" } })) });
+  await visit(page,"results");
+  await page.selectOption(id("holdings-layout"),"classic");
   await page.waitForFunction((sel) => document.querySelectorAll(sel).length === 7, `${id("holdings")} tbody tr`);
-  await page.click(id("tab-results"));
+  await visit(page,"results");
   await page.click(id("evaluate"));
   await page.waitForFunction((sel) => document.querySelectorAll(sel).length === 7, `${id("result-holdings")} tbody tr`, { timeout: 240000 });
   for (const [testid, key] of [["fig-withdrawal", "withdrawal"], ["fig-cagr", "cagr"]]) {
@@ -182,7 +184,7 @@ function answerSave(file) {
 test("Save to a file asks where in the system's own window, writes the portfolio there, and it opens again", { skip }, async () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "cupel-save-")), file = path.join(dir, "kept here.cupel-book.json");
   try {
-    await page.click(id("tab-book"));
+    await visit(page,"book");
     // cancelled: nothing is written and nothing is claimed
     await page.click(id("book-export"));
     assert.match(answerSave(null), /^Ours/);                                     // the portfolio's own name is offered
@@ -196,32 +198,44 @@ test("Save to a file asks where in the system's own window, writes the portfolio
     assert.equal(saved.kind, "cupel-book");
     assert.equal(saved.book.name, "Ours");
     assert.equal(saved.book.holdings.length, 7);
-    await page.fill(id("book-name"), "Other");
+    await page.click(id("portfolio-menu")); await page.click(id("book-rename")); await page.fill(id("book-name"), "Other"); await page.press(id("book-name"),"Enter");
+    // A subsequent Save updates the selected file without a second dialog.
+    await page.click(id("book-export"));
+    await page.waitForSelector(id("book-export")+":enabled");
+    assert.equal(JSON.parse(fs.readFileSync(file,"utf8")).book.name,"Other");
+    // An external edit must survive Save.
+    fs.writeFileSync(file,JSON.stringify(saved));
+    await page.click(id("book-export"));
+    await page.waitForSelector(id("book-export")+":enabled");
+    assert.match(await page.textContent(id("notice")), /changed on disk/);
+    assert.equal(JSON.parse(fs.readFileSync(file,"utf8")).book.name,"Ours");
     await page.setInputFiles(id("book-file"), file);
-    await page.waitForFunction((sel) => document.querySelector(sel).value === "Ours", id("book-name"));
+    await page.waitForFunction((sel) => document.querySelector(sel)?.textContent === "Ours", id("portfolio-menu")+" span");
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });
 
 test("a portfolio is built in the real program, and what it held can be put back", { skip }, async () => {
-  await page.click(id("tab-allocation"));
-  await page.click(id("auto-build"));
+  await visit(page,"results");
+  await visit(page,"book");
+  await page.click(id("quick-build"));
   await page.waitForSelector(id("auto-built"), { timeout: 400000 });
   await page.waitForFunction((sel) => !document.querySelector(sel), id("stop"), { timeout: 240000 });
   assert.ok(fs.existsSync(path.join(DATA, "releases", "1", "candidates", "CAD.parquet")));
   await page.click(id("opt-use"));
-  await page.click(id("auto-results"));
+  await page.waitForSelector(id("result"));
   assert.equal(await page.locator(id("no-breaks")).count(), 1);
   assert.ok(Number(await page.getAttribute(id("fig-withdrawal"), "data-raw")) > 0.01);
-  await page.click(id("tab-allocation"));
+  await visit(page,"results");
   await page.click(id("auto-undo"));
   await page.waitForFunction((sel) => document.querySelectorAll(sel).length === 7, `${id("holdings")} tbody tr`);
 });
 
 test("the optimizer runs in the real program and sends nothing", { skip }, async () => {
   const before = api.requests.length;
+  await page.click(id("optimize-held"));
   await page.click(id("opt-run"));
   await page.waitForSelector(id("opt-found"), { timeout: 400000 });
-  const got = Number(await page.getAttribute(id("opt-withdrawal"), "data-raw"));
+  const got = Number(await page.getAttribute(id("opt-found"), "data-withdrawal"));
   // the screen optimizes the six strategies the book holds, from three starts (the exact weights of a fixed list
   // and two starts are held in tests/corehost.test.mjs): here, that it found a mix that pays more than the book did
   assert.ok(got > EXPECTED.book.withdrawal, `the optimized withdrawal ${got} is not above the book's ${EXPECTED.book.withdrawal}`);
@@ -252,23 +266,23 @@ test("started with cupel unreachable, it has everything and still works", { skip
   try {
     await start();
     await fetched("offline");
-    await page.click(id("tab-account"));
+    await visit(page,"account");
     assert.match(await page.textContent(id("signed-in")), /someone@example\.com, Quebec/);
-    await page.click(id("tab-allocation"));
+    await visit(page,"results");
     await page.waitForSelector(id("holdings"));
-    assert.equal(await page.inputValue(id("book-name")), "Ours");
-    await page.click(id("tab-results"));
+    assert.equal(await page.textContent(id("portfolio-menu")+" span"), "Ours");
+    await visit(page,"results");
     await page.click(id("evaluate"));
     await page.waitForSelector(id("fig-withdrawal"), { timeout: 240000 });
     const got = Number(await page.getAttribute(id("fig-withdrawal"), "data-raw"));
     assert.ok(Math.abs(got - EXPECTED.book.withdrawal) <= 1e-9, `${got} offline, ${EXPECTED.book.withdrawal} expected`);
-    await page.click(id("tab-data"));
+    await visit(page,"data");
     assert.match(await page.textContent(id("data-bad")), /works from the data it has/);
   } finally { api.state.down = false; }
 });
 
 test("signing out tells cupel and removes the sign-in from this machine; the portfolio and the data stay", { skip }, async () => {
-  await page.click(id("tab-account"));
+  await visit(page,"account");
   const before = api.requests.length;
   await page.click(id("signout"));
   await page.waitForSelector(id("signin-start"));
@@ -286,3 +300,9 @@ test("the program's own folder holds only what is the user's, in files a person 
   assert.ok(top.includes("books") && top.includes("releases"));
   assert.ok(os.platform() === "win32");
 });
+
+async function visit(p, tab) {
+  if (await p.isVisible("dialog[open]")) await p.click(id("close-strategies"));
+  if (["data","account"].includes(tab)) await p.click(id("more-menu"));
+  await p.click(id("tab-"+tab));
+}

@@ -1,6 +1,6 @@
 // The strategies to choose from, on the Portfolio screen: the website's search (its filters, shortcuts, sorting and
 // pages; src/lib/search.js does the finding) over the data in hand, each strategy with what puts it in the portfolio.
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { fromPool, poolKey, setHolding, strategies } from "./lib/book.js";
 import { CHOICES, FIGURES, GOALS, KINDS, SIZES, VIEWS, asked, find, goalLook, newLook, offered, pageOf, wordOf } from "./lib/search.js";
 import { Btn } from "./Flyover.jsx";
@@ -131,7 +131,7 @@ function Checks({ t, on, values, label, title = () => undefined, set, testid }) 
   const box = useRef(null);
   useEffect(() => {
     const away = (e) => { if (box.current?.open && !box.current.contains(e.target)) box.current.open = false; };
-    const esc = (e) => { if (e.key === "Escape" && box.current) box.current.open = false; };
+    const esc = (e) => { if (e.key === "Escape" && box.current?.open) { e.preventDefault(); box.current.open = false; } };
     document.addEventListener("pointerdown", away); document.addEventListener("keydown", esc);
     return () => { document.removeEventListener("pointerdown", away); document.removeEventListener("keydown", esc); };
   }, []);
@@ -144,29 +144,6 @@ function Checks({ t, on, values, label, title = () => undefined, set, testid }) 
   );
 }
 
-// The list of strategies, scrolled in its own box: as tall as what the window has left under what stands above it, or,
-// where that is too little, as tall as lets the list, its heading and the page's last line fill the window together.
 function Fitted({ children, ...rest }) {
-  const box = useRef(null);
-  useLayoutEffect(() => {
-    const fit = () => {
-      const el = box.current, app = el?.closest(".app");
-      if (!app) return;
-      const at = el.getBoundingClientRect(), head = at.top - document.getElementById("strategies").getBoundingClientRect().top;
-      const under = app.getBoundingClientRect().bottom - at.bottom, left = innerHeight - (at.top + scrollY) - under;
-      // Reserve a usable fraction for the list on shorter windows. A hard
-      // breakpoint here made the list shrink when the window grew taller.
-      const header = app.querySelector("header");
-      const pinned = getComputedStyle(header).position === "sticky" ? header.offsetHeight : 0;
-      const available = innerHeight - head - under - pinned - 8;
-      const height = Math.min(available, Math.max(left, innerHeight * 0.4));
-      el.style.maxHeight = `${Math.max(180, Math.floor(height))}px`;
-    };
-    fit();
-    const seen = new ResizeObserver(fit);                    // what stands above it grew or shrank
-    seen.observe(document.body);
-    addEventListener("resize", fit);
-    return () => { seen.disconnect(); removeEventListener("resize", fit); };
-  }, []);
-  return <div ref={box} className="fitted" tabIndex={0} {...rest}>{children}</div>;
+  return <div className="fitted" tabIndex={0} {...rest}>{children}</div>;
 }

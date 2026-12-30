@@ -27,7 +27,7 @@ const build = (outDir, env = {}) => {
 
 test("the window may read and write its own data folder, ask cupel's API, open cupel's sign-in page, and nothing else", () => {
   const perms = cap.permissions.map((p) => (typeof p === "string" ? p : p.identifier)).sort();
-  assert.deepEqual(perms, ["core:default", "dialog:allow-save", "fs:allow-appdata-read-recursive", "fs:allow-appdata-write-recursive", "http:default",
+  assert.deepEqual(perms, ["core:default", "dialog:allow-open", "dialog:allow-save", "fs:allow-appdata-read-recursive", "fs:allow-appdata-write-recursive", "http:default",
                            "opener:allow-open-url"]);
   // the one address it may open in the person's browser: the sign-in page on cupel's own site, and no file or program
   const opener = cap.permissions.find((p) => p.identifier === "opener:allow-open-url");
@@ -46,7 +46,7 @@ test("the window may read and write its own data folder, ask cupel's API, open c
   assert.deepEqual(conf.app.windows.map((w) => w.label), ["main"]);
   const src = fs.readFileSync(path.join(APP, "src-tauri", "src", "main.rs"), "utf8");
   assert.deepEqual([...src.matchAll(/tauri_plugin_(\w+)::init/g)].map((m) => m[1]).sort(), ["dialog", "fs", "http", "opener"]);
-  // it writes outside its own folder in one place: the file its person chose in the system's Save window
+  // it writes outside its own folder in one place: the file its person chose in the system's Open or Save window
   const files = fs.readdirSync(path.join(APP, "src"), { recursive: true }).map(String).filter((f) => /\.(js|jsx)$/.test(f));
   assert.deepEqual(files.filter((f) => /plugin-dialog/.test(fs.readFileSync(path.join(APP, "src", f), "utf8").replace(/\/\/.*/g, ""))).map((f) => f.replaceAll("\\", "/")), ["lib/savefile.js"]);
   assert.ok(!/invoke_handler|Command::new|std::process|TcpListener|bind\(/.test(src), "the shell runs no command and opens no port");
@@ -83,7 +83,7 @@ test("a release build holds every file of code itself; the builder and the optim
   assert.deepEqual(urls.filter((u) => !known.includes(u)), [], "an address in the built files that is not the API's");
   const html = fs.readFileSync(path.join(APP, "dist-policy-on", "index.html"), "utf8");
   assert.ok(![...html.matchAll(/(?:src|href)="([^"]+)"/g)].some((m) => /^(https?:)?\/\//.test(m[1])), "index.html loads something from another site");
-  for (const x of ["opt-run", "opt-found", "opt-builder", "auto-build"]) {
+  for (const x of ["opt-run", "opt-found", "opt-builder", "quick-aim", "grade-limit"]) {
     assert.ok(on.includes(x), `${x} is not in a release build`);
     assert.ok(!off.includes(x), `${x} is in a build with the optimizer off`);
   }

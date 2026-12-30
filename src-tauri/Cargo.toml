@@ -1,7 +1,7 @@
 [package]
 name = "cupel"
 version = "0.1.0"
-description = "Cupel: books of strategies evaluated and optimized on the user's own machine"
+description = "Cupel Portfolios"
 edition = "2021"
 publish = false
 

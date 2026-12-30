@@ -3,7 +3,7 @@
 // no port. The screens are React; the numbers come from cupel's Python core, run inside the window by Pyodide.
 //
 // What the window may do is in capabilities/default.json and tauri.conf.json, and nothing else: read and write the
-// app's own data folder, write a file where the person says to in the system's "Save as" window, ask cupel's API, and
+// app's own data folder, open and save files selected in the system dialogs, ask cupel's API, and
 // open cupel's sign-in page in the person's browser. app/tests/policy.test.mjs holds both to that.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
@@ -14,5 +14,5 @@ fn main() {
         .plugin(tauri_plugin_http::init())
         .plugin(tauri_plugin_opener::init())
         .run(tauri::generate_context!())
-        .expect("Cupel could not start");
+        .expect("Cupel Portfolios could not start");
 }

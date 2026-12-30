@@ -1,0 +1,36 @@
+.teaching-tip {
+  position: fixed;
+  z-index: 100;
+  box-sizing: border-box;
+  width: min(360px, calc(100vw - 24px));
+  background: #173752;
+  color: #fff;
+  padding: 17px 19px;
+  border-radius: 12px;
+  box-shadow: 0 6px 24px #10283e40;
+  font-size: 15px;
+  line-height: 1.45;
+}
+.teaching-tip::before {
+  content: "";
+  position: absolute;
+  left: calc(var(--pointer) - 8px);
+  top: -7px;
+  width: 16px;
+  height: 16px;
+  transform: rotate(45deg);
+  background: inherit;
+}
+.teaching-tip.above::before { top: auto; bottom: -7px; }
+.teaching-tip strong { color: white; font-size: 17px; }
+.teaching-tip p { color: #edf6ff; margin: 6px 0 14px; }
+.teaching-tip footer { display: flex; align-items: center; justify-content: space-between; }
+.teaching-tip button { color: #173752; background: white; border: none; }
+.teaching-tip button.secondary { background: transparent; color: white; text-decoration: underline; padding-left: 0; }
+.teaching-tip button:hover { text-decoration: underline; }
+/* Keep explanations on other controls available while a teaching tip is open. */
+body:has(.teaching-tip):has([data-teach]:hover) .flyover { display: none; }
+
+.teaching-tip footer { margin-top: 0; font-size: 14px; }
+.teaching-tip[data-stage="results"] { width: min(530px, calc(100vw - 24px)); padding-block: 12px; }
+.teaching-tip[data-stage="results"] p { margin: 4px 0 8px; }
