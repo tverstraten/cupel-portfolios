@@ -680,6 +680,42 @@ def equal_weights(s, pools):
     return np.array([s.pool_share[s.pool_keys[j]] / (pools == j).sum() for j in pools])
 
 
+def sized(w, pools, signal, step=None, cap=None, room=None):
+    """The sizer: weights `w` moved a small capped step by `signal`, one value a column, the larger the worse (a
+    predicted worst fall as a depth, or how far a strategy's own swings have grown). Within each pool, a column
+    whose signal is one spread (the weighted mean distance from the pool's weighted mean) above the pool's mean gives
+    up `step` of its own weight, and one a spread below is offered as much more, neither by more than `cap` of its
+    own weight. Where the freed weight goes is fixed first: to the same pool's columns with a better signal, in
+    proportion to what each is offered and never above `room` (the most each column may hold, when given); what
+    cannot be placed stays where it was. So each pool holds exactly what it held, nothing goes to cash, and no column
+    is opened or closed. A column with no signal (NaN) or no weight is left as it is. With `step` 0 (the setting:
+    off) the weights come back unchanged."""
+    from . import settings
+    step = settings.SIZER_STEP if step is None else step
+    cap = settings.SIZER_CAP if cap is None else cap
+    w = np.asarray(w, float)
+    out = w.copy()
+    if not step:
+        return out
+    pools, signal = np.asarray(pools), np.asarray(signal, float)
+    for j in np.unique(pools):
+        k = np.flatnonzero((pools == j) & (w > 0) & np.isfinite(signal))
+        if len(k) < 2:
+            continue
+        mean = np.average(signal[k], weights=w[k])
+        spread = np.average(np.abs(signal[k] - mean), weights=w[k])
+        if not spread > 0:
+            continue
+        move = np.clip(-step * (signal[k] - mean) / spread, -cap, cap) * w[k]
+        give, take = -np.minimum(move, 0.0), np.maximum(move, 0.0)
+        if room is not None:
+            take = np.minimum(take, np.maximum(np.asarray(room, float)[k] - w[k], 0.0))
+        moved = min(give.sum(), take.sum())
+        if moved > 0:
+            out[k] = w[k] - give * (moved / give.sum()) + take * (moved / take.sum())
+    return out
+
+
 def seeded_starts(s, pools, n, rng):
     """Equal weights on the base, then random mixes on the base (no margin)."""
     starts = [equal_weights(s, pools)]

@@ -606,3 +606,31 @@ def test_the_probability_of_overfitting():
     assert pbo(r[:1]) is None and pbo(r[:, :20]) is None
     got = load()[0].build(book(), "withdrawal")
     assert got["considered"]["candidates"] >= len({h["run"] for h in got["holdings"]})
+
+
+def test_the_sizer_off_gives_the_weights_back_and_on_moves_weight_inside_each_pool_only():
+    """Off (the setting), the weights are the book's. On, each pool holds what it held, the deeper predicted fall
+    gives weight to the shallower, nobody moves by more than the cap, a column without a signal or without weight is
+    left alone, and no column is raised above its room."""
+    import numpy as np
+    from cupel_core import book, settings
+    w = np.array([0.30, 0.20, 0.10, 0.0, 0.25, 0.15])
+    pools = np.array([0, 0, 0, 0, 1, 1])
+    depth = np.array([0.40, 0.10, np.nan, 0.05, 0.20, 0.30])
+    assert settings.SIZER_STEP == 0
+    assert np.array_equal(book.sized(w, pools, depth), w)
+    got = book.sized(w, pools, depth, step=0.2, cap=0.3)
+    for j in (0, 1):
+        assert abs(got[pools == j].sum() - w[pools == j].sum()) < 1e-12
+    assert got[0] < w[0] and got[1] > w[1] and got[4] > w[4] and got[5] < w[5]
+    assert got[2] == w[2] and got[3] == 0
+    assert np.all(np.abs(got - w) <= 0.3 * w + 1e-12)
+    # a large step is held to the cap: nobody gives up more than 30% of its own weight
+    far = book.sized(w, pools, depth, step=5.0, cap=0.3)
+    assert abs(far[0] - 0.7 * w[0]) < 1e-12 or abs(far[1] - 1.3 * w[1]) < 1e-12
+    assert np.all(np.abs(far - w) <= 0.3 * w + 1e-12)
+    # room: the column that would be raised may hold no more than it does, so nothing moves in its pool
+    held = book.sized(w, pools, depth, step=0.2, cap=0.3, room=np.array([1, 0.20, 1, 1, 1, 1.0]))
+    assert np.array_equal(held[:4], w[:4]) and held[4] > w[4]
+    # the same signal everywhere says nothing
+    assert np.array_equal(book.sized(w, pools, np.full(6, 0.2), step=0.2), w)

@@ -52,3 +52,8 @@ class Settings:
     ccy: str = "CAD"
     # set: the two pools it names have no fixed share; each holds what its weights sum to
     flex: Flex = None
+
+# The sizer (book.sized): a small capped step from a book's weights by a signal. Off: no book's weights are moved by
+# it, and nothing reads SIZER_CAP while SIZER_STEP is 0. Both are choices.
+SIZER_STEP = 0.0        # of its own weight, what a column one spread worse than its pool's mean gives up
+SIZER_CAP = 0.3         # of its own weight, the most a column gives up or is offered
